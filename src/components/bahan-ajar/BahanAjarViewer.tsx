@@ -195,11 +195,13 @@ export default function BahanAjarViewer({
               return (
                 <div key={idx} className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-3">
                   <p className="font-semibold text-slate-900 text-sm">{idx + 1}. {q.question}</p>
-                  <div className="grid sm:grid-cols-2 gap-2">
+                  <div className="grid gap-2">
                     {q.options?.map((opt: string, oIdx: number) => {
                       const letter = String.fromCharCode(65 + oIdx);
+                      const cleanOpt = String(opt || '').replace(/^[A-Ea-e][.)]\s+/, '');
+                      const keyLetter = String(q.answer || '').trim().toUpperCase().charAt(0);
                       const isSelected = answered === letter || answered === opt;
-                      const isOptionCorrect = letter === q.answer || opt === q.answer;
+                      const isOptionCorrect = letter === keyLetter || opt === q.answer;
                       let btnStyle = 'bg-white border-slate-200 text-slate-700 hover:bg-blue-50';
                       if (answered) {
                         if (isSelected && isOptionCorrect) btnStyle = 'bg-emerald-100 border-emerald-400 text-emerald-900 font-bold';
@@ -213,7 +215,7 @@ export default function BahanAjarViewer({
                           onClick={() => setLegacyQuizAnswers(prev => ({ ...prev, [idx]: letter }))}
                           className={`p-3 border rounded-xl text-xs font-medium text-left transition flex items-center justify-between ${btnStyle}`}
                         >
-                          <span><strong>{letter}.</strong> {opt}</span>
+                          <span><strong>{letter}.</strong> {cleanOpt}</span>
                           {answered && isOptionCorrect && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
                         </button>
                       );
@@ -936,8 +938,10 @@ function GamifikasiRenderer({ data, isTeacherView }: { data: any; isTeacherView:
                       <div className="space-y-1.5 pt-1">
                         {lvl.opsiJawaban.map((opt: string, oIdx: number) => {
                           const letter = String.fromCharCode(65 + oIdx);
+                          const cleanOpt = String(opt || '').replace(/^[A-Ea-e][.)]\s+/, '');
+                          const keyLetter = String(lvl.kunciJawaban || '').trim().toUpperCase().charAt(0);
                           const isOptSelected = selected === letter;
-                          const isKey = letter === lvl.kunciJawaban;
+                          const isKey = letter === keyLetter;
                           let cls = 'bg-white border-slate-200 text-slate-700 hover:bg-amber-50';
                           if (selected) {
                             if (isOptSelected && isKey) cls = 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold';
@@ -951,7 +955,7 @@ function GamifikasiRenderer({ data, isTeacherView }: { data: any; isTeacherView:
                               onClick={() => setLevelAnswers(prev => ({ ...prev, [idx]: letter }))}
                               className={`w-full text-left p-2.5 rounded-lg border text-xs transition ${cls}`}
                             >
-                              <strong>{letter}.</strong> {opt}
+                              <strong>{letter}.</strong> {cleanOpt}
                             </button>
                           );
                         })}
@@ -1073,11 +1077,13 @@ function GamifikasiRenderer({ data, isTeacherView }: { data: any; isTeacherView:
                     <span className="font-bold text-slate-900">{idx + 1}. {q.question}</span>
                     <span className="text-amber-700 font-bold shrink-0 tabular-nums">+{q.poin || 50} XP</span>
                   </div>
-                  <div className="grid sm:grid-cols-2 gap-2">
+                  <div className="grid gap-2">
                     {q.options?.map((opt: string, oIdx: number) => {
                       const letter = String.fromCharCode(65 + oIdx);
+                      const cleanOpt = String(opt || '').replace(/^[A-Ea-e][.)]\s+/, '');
+                      const keyLetter = String(q.answer || '').trim().toUpperCase().charAt(0);
                       const isSel = ans === letter;
-                      const isKey = letter === q.answer;
+                      const isKey = letter === keyLetter;
                       let cls = 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-blue-50';
                       if (ans) {
                         if (isSel && isKey) cls = 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold';
@@ -1091,7 +1097,7 @@ function GamifikasiRenderer({ data, isTeacherView }: { data: any; isTeacherView:
                           onClick={() => setQuizAnswers(prev => ({ ...prev, [idx]: letter }))}
                           className={`p-2.5 rounded-lg border text-xs text-left transition ${cls}`}
                         >
-                          <strong>{letter}.</strong> {opt}
+                          <strong>{letter}.</strong> {cleanOpt}
                         </button>
                       );
                     })}
@@ -1522,11 +1528,13 @@ function ModulDigitalRenderer({ data }: { data: any }) {
                           {eIdx + 1}. {ex.pertanyaan}
                         </p>
                         {isPg && Array.isArray(ex.opsi) ? (
-                          <div className="grid sm:grid-cols-2 gap-2">
+                          <div className="grid gap-2">
                             {ex.opsi.map((opt: string, oIdx: number) => {
                               const letter = String.fromCharCode(65 + oIdx);
+                              const cleanOpt = String(opt || '').replace(/^[A-Ea-e][.)]\s+/, '');
+                              const keyLetter = String(ex.kunci || '').trim().toUpperCase().charAt(0);
                               const isSel = ans === letter;
-                              const isKey = letter === ex.kunci;
+                              const isKey = letter === keyLetter;
                               let cls = 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-blue-50';
                               if (ans) {
                                 if (isSel && isKey) cls = 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold';
@@ -1540,7 +1548,7 @@ function ModulDigitalRenderer({ data }: { data: any }) {
                                   onClick={() => setAnswers(prev => ({ ...prev, [eIdx]: letter }))}
                                   className={`p-2.5 rounded-lg border text-xs text-left transition ${cls}`}
                                 >
-                                  <strong>{letter}.</strong> {opt}
+                                  <strong>{letter}.</strong> {cleanOpt}
                                 </button>
                               );
                             })}
@@ -2223,11 +2231,13 @@ function LatihanSoalMandiriSection({ exercises }: { exercises: any[] }) {
               </div>
 
               {isPg && Array.isArray(ex.opsi) ? (
-                <div className="grid sm:grid-cols-2 gap-2">
+                <div className="grid gap-2">
                   {ex.opsi.map((opt: string, oIdx: number) => {
                     const letter = String.fromCharCode(65 + oIdx);
+                    const cleanOpt = String(opt || '').replace(/^[A-Ea-e][.)]\s+/, '');
+                    const keyLetter = String(ex.kunci || '').trim().toUpperCase().charAt(0);
                     const isSel = ans === letter;
-                    const isKey = letter === ex.kunci;
+                    const isKey = letter === keyLetter;
                     let cls = 'bg-white border-slate-200 text-slate-700 hover:bg-blue-50';
                     if (ans) {
                       if (isSel && isKey) cls = 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold';
@@ -2242,7 +2252,7 @@ function LatihanSoalMandiriSection({ exercises }: { exercises: any[] }) {
                         className={`p-3 rounded-xl border text-xs text-left transition flex items-center justify-between gap-2 ${cls}`}
                       >
                         <span>
-                          <strong>{letter}.</strong> {opt}
+                          <strong>{letter}.</strong> {cleanOpt}
                         </span>
                         {ans && isKey && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
                         {ans && isSel && !isKey && <XCircle className="w-4 h-4 text-red-600 shrink-0" />}

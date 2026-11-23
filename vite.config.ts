@@ -208,13 +208,13 @@ Kembalikan respon DALAM FORMAT JSON MURNI yang valid dengan struktur persis beri
   "interactiveQuestions": [
     {
       "question": "Pertanyaan pancingan / kuis pemahaman 1?",
-      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
       "answer": "A",
       "explanation": "Penjelasan ringkas mengapa jawaban ini benar."
     },
     {
       "question": "Pertanyaan pancingan / kuis pemahaman 2?",
-      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
       "answer": "B",
       "explanation": "Penjelasan ringkas mengapa jawaban ini benar."
     }

@@ -132,7 +132,7 @@ export default function CreateMaterials() {
 
   // Practice questions & video configuration
   const [jumlahLatihanSoal, setJumlahLatihanSoal] = useState<number>(5);
-  const [jenisLatihanSoal, setJenisLatihanSoal] = useState<'campuran' | 'pg' | 'essay'>('campuran');
+  const [jenisLatihanSoal, setJenisLatihanSoal] = useState<'campuran' | 'pg' | 'essay'>('pg');
   const [includeVideoSupport, setIncludeVideoSupport] = useState<boolean>(true);
   const [searchingVideos, setSearchingVideos] = useState<boolean>(false);
   const [youtubeCandidates, setYoutubeCandidates] = useState<YoutubeSearchItem[]>([]);
@@ -1577,8 +1577,8 @@ export default function CreateMaterials() {
                   <span className="text-[11px] font-semibold text-slate-600">Tipe Soal:</span>
                   {(
                     [
-                      { id: 'campuran', label: 'Campuran PG & Esai' },
                       { id: 'pg', label: 'Pilihan Ganda' },
+                      { id: 'campuran', label: 'Campuran PG & Esai' },
                       { id: 'essay', label: 'Uraian / Esai' }
                     ] as const
                   ).map(t => (

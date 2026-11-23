@@ -572,13 +572,13 @@ Kembalikan respons DALAM FORMAT JSON MURNI yang valid dengan struktur persis ber
   "interactiveQuestions": [
     {
       "question": "Pertanyaan kuis pemantik 1?",
-      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
       "answer": "A",
       "explanation": "Penjelasan ringkas jawaban yang tepat."
     },
     {
       "question": "Pertanyaan kuis pemantik 2?",
-      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+      "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
       "answer": "B",
       "explanation": "Penjelasan ringkas jawaban yang tepat."
     }

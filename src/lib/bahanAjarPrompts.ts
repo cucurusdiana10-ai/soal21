@@ -109,13 +109,13 @@ export function buildMultiFormatMaterialPrompt(input: {
 }): string {
   const formats = input.selectedFormats.length > 0 ? input.selectedFormats : ['modul_digital'];
   const soalCount = typeof input.jumlahLatihanSoal === 'number' ? Math.max(0, Math.min(30, input.jumlahLatihanSoal)) : 5;
-  const soalType = input.jenisLatihanSoal || 'campuran';
+  const soalType = input.jenisLatihanSoal || 'pg';
   const soalTypeLabel =
     soalType === 'pg'
-      ? 'SEMUA Pilihan Ganda (tipe: "pg", 4 opsi A-D)'
+      ? 'SEMUA Pilihan Ganda (tipe: "pg", WAJIB TEPAT 5 opsi jawaban A sampai E tanpa awalan huruf di dalam teksnya)'
       : soalType === 'essay'
       ? 'SEMUA Esai / Uraian (tipe: "essay")'
-      : 'Kombinasi Campuran Pilihan Ganda ("pg") & Esai ("essay")';
+      : 'Kombinasi Campuran Pilihan Ganda (tipe: "pg", WAJIB TEPAT 5 opsi jawaban A sampai E) & Esai ("essay")';
   const difficultyDesc =
     input.tingkatKesulitan === 'dasar'
       ? 'TINGKAT DASAR (Pemula/Scaffolding Tinggi): Gunakan bahasa sederhana, akrab, analogi konkret sehari-hari, langkah bertahap yang mudah diikuti.'
@@ -208,7 +208,7 @@ ${(input.analysis.tujuanPembelajaran || []).map((tp, i) => `  ${i + 1}. ${tp}`).
         "judul": "Level 1: Eksplorasi Konsep Dasar",
         "instruksi": "Instruksi tantangan",
         "tantanganSoal": "Pertanyaan / misi interaktif level 1",
-        "opsiJawaban": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+        "opsiJawaban": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
         "kunciJawaban": "A",
         "penjelasan": "Umpan balik edukatif saat siswa menjawab",
         "xp": 100
@@ -228,7 +228,7 @@ ${(input.analysis.tujuanPembelajaran || []).map((tp, i) => `  ${i + 1}. ${tp}`).
     "kuisInteraktif": [
       {
         "question": "Pertanyaan kuis gamifikasi?",
-        "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+        "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
         "answer": "A",
         "explanation": "Pembahasan",
         "poin": 50
@@ -303,7 +303,7 @@ ${(input.analysis.tujuanPembelajaran || []).map((tp, i) => `  ${i + 1}. ${tp}`).
       {
         "tipe": "pg",
         "pertanyaan": "Soal latihan pemahaman konsep?",
-        "opsi": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+        "opsi": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
         "kunci": "A",
         "pembahasan": "Pembahasan detail"
       },
@@ -432,7 +432,7 @@ ${(input.analysis.tujuanPembelajaran || []).map((tp, i) => `  ${i + 1}. ${tp}`).
     {
       "tipe": "${soalType === 'essay' ? 'essay' : 'pg'}",
       "pertanyaan": "Pertanyaan latihan sesuai materi?",
-      ${soalType !== 'essay' ? '"opsi": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],' : ''}
+      ${soalType !== 'essay' ? '"opsi": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],' : ''}
       "kunci": "${soalType === 'essay' ? 'Poin jawaban utama yang diharapkan' : 'A'}",
       "pembahasan": "Pembahasan jelas dan mendidik"
     }
@@ -457,7 +457,7 @@ ATURAN WAJIB:
 1. Sesuaikan bahasa, kedalaman konsep, istilah teknis, dan tingkat kesulitan soal/aktivitas secara tepat dengan jenjang SMA Kelas ${input.grade} dan level "${input.tingkatKesulitan}".
 2. Pertahankan konsistensi penuh dengan Tujuan Pembelajaran dan Submateri dari Modul Ajar (jangan mengubah substansi).
 3. HANYA buat properti JSON untuk format yang dipilih guru! Jangan memaksakan format yang tidak dipilih.
-4. ${soalCount > 0 ? `WAJIB membuat TEPAT ${soalCount} butir soal latihan yang berkualitas sesuai permintaan guru (${soalTypeLabel}).` : 'Guru memilih 0 latihan soal, jadi kosongkan latihan soal.'}
+4. ${soalCount > 0 ? `WAJIB membuat TEPAT ${soalCount} butir soal latihan yang berkualitas sesuai permintaan guru (${soalTypeLabel}). Setiap soal Pilihan Ganda (PG) WAJIB memiliki TEPAT 5 pilihan jawaban (A, B, C, D, dan E) dalam array opsi tanpa awalan huruf A./B./C./D./E. di dalam teks opsinya, serta kunci berupa 1 huruf kapital A–E.` : 'Guru memilih 0 latihan soal, jadi kosongkan latihan soal.'}
 
 Kembalikan HANYA JSON MURNI valid dengan struktur:
 {
@@ -528,7 +528,7 @@ Kembalikan HANYA JSON MURNI valid persis struktur berikut:
   "pertanyaanAtauSoal": [
     {
       "pertanyaan": "Pertanyaan pemantik atau soal evaluasi (isi jika relevan dengan aksi)",
-      "opsi": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"],
+      "opsi": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"],
       "kunciAtauPanduan": "Kunci jawaban atau panduan respons yang diharapkan"
     }
   ],

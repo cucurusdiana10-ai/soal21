@@ -358,7 +358,7 @@ Kembalikan respon DALAM FORMAT JSON MURNI yang valid dengan struktur persis beri
     { "title": "3. Tips Cepat Paham & Rangkuman", "content": "Ringkasan intisari materi." }
   ],
   "interactiveQuestions": [
-    { "question": "Pertanyaan kuis 1?", "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D"], "answer": "A", "explanation": "Penjelasan singkat." }
+    { "question": "Pertanyaan kuis 1?", "options": ["Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E"], "answer": "A", "explanation": "Penjelasan singkat." }
   ]
 }`;
 
