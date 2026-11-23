@@ -1,4 +1,4 @@
-import { handleCpSearchGeneration } from './_gemini';
+import { handleCpSearchGeneration } from './_gemini.js';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -18,10 +18,10 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.VITE_GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({
-        error: 'GEMINI_API_KEY environment variable is missing di hosting Vercel.'
+        error: 'GEMINI_API_KEY environment variable is missing di server.'
       });
     }
 

@@ -48,19 +48,22 @@ function apiDevPlugin(geminiApiKey: string): Plugin {
     thinkingLevel: ThinkingLevel = ThinkingLevel.LOW
   ) => {
     const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
-    const timeoutMs = thinkingLevel === ThinkingLevel.MEDIUM ? 45000 : 28000;
     let lastErr: any = null;
     for (const model of models) {
+      const timeoutMs = model === 'gemini-4-hydrogen' ? (thinkingLevel === ThinkingLevel.MEDIUM ? 42000 : 32000) : 22000;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
+          const config: Record<string, any> = {
+            responseMimeType: 'application/json'
+          };
+          if (model === 'gemini-4-hydrogen') {
+            config.thinkingConfig = { thinkingLevel };
+          }
           const response = await withTimeout(
             ai.models.generateContent({
               model,
               contents: prompt,
-              config: {
-                responseMimeType: 'application/json',
-                thinkingConfig: { thinkingLevel }
-              }
+              config
             }),
             timeoutMs,
             model

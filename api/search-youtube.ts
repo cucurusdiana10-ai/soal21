@@ -1,5 +1,5 @@
-import { searchLiveYoutubeVideos } from './_gemini';
-import { resolveRelevantYoutubeVideo } from '../src/lib/youtubeLibrary';
+import { searchLiveYoutubeVideos } from './_gemini.js';
+import { resolveRelevantYoutubeVideo } from '../src/lib/youtubeLibrary.js';
 
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';

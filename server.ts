@@ -106,6 +106,15 @@ function isValidCustomVideoUrl(url?: string): boolean {
   );
 }
 
+function tryParseJsonCandidate(candidate: string) {
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const withoutTrailingCommas = candidate.replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(withoutTrailingCommas);
+  }
+}
+
 function parseJsonSafely(text: string) {
   if (!text) throw new Error('Respon AI kosong');
   let cleaned = text.trim();
@@ -114,7 +123,7 @@ function parseJsonSafely(text: string) {
   }
 
   try {
-    return JSON.parse(cleaned);
+    return tryParseJsonCandidate(cleaned);
   } catch {
     const firstBrace = cleaned.indexOf('{');
     const lastBrace = cleaned.lastIndexOf('}');
@@ -123,10 +132,10 @@ function parseJsonSafely(text: string) {
 
     if (firstBrace !== -1 && lastBrace > firstBrace && (firstBracket === -1 || firstBrace < firstBracket)) {
       const candidate = cleaned.slice(firstBrace, lastBrace + 1);
-      return JSON.parse(candidate);
+      return tryParseJsonCandidate(candidate);
     } else if (firstBracket !== -1 && lastBracket > firstBracket) {
       const candidate = cleaned.slice(firstBracket, lastBracket + 1);
-      return JSON.parse(candidate);
+      return tryParseJsonCandidate(candidate);
     }
     throw new Error('Gagal mengurai respon AI ke format JSON.');
   }
@@ -169,6 +178,10 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
   }
 }
 
+function getServerGeminiKey(): string | undefined {
+  return process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.VITE_GEMINI_API_KEY;
+}
+
 // Resilient Gemini Generation with Active Model Fallback & Fast Thinking Level
 async function generateContentWithFallback(
   ai: GoogleGenAI,
@@ -176,20 +189,26 @@ async function generateContentWithFallback(
   preferredThinking: ThinkingLevel = ThinkingLevel.LOW
 ) {
   const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
-  const attemptTimeoutMs = preferredThinking === ThinkingLevel.MEDIUM ? 45000 : 28000;
   let lastError: any = null;
 
   for (const model of models) {
+    const attemptTimeoutMs =
+      model === 'gemini-4-hydrogen'
+        ? preferredThinking === ThinkingLevel.MEDIUM
+          ? 42000
+          : 32000
+        : 22000;
+
     for (let attempt = 0; attempt < 2; attempt++) {
       const startedAt = Date.now();
       try {
-        console.log(`[Gemini] Calling ${model} (attempt ${attempt + 1}, thinking=${preferredThinking})...`);
+        console.log(`[Gemini] Calling ${model} (attempt ${attempt + 1}, thinking=${model === 'gemini-4-hydrogen' ? preferredThinking : 'default'})...`);
         const config: Record<string, any> = {
-          responseMimeType: 'application/json',
-          thinkingConfig: {
-            thinkingLevel: model === 'gemini-4-hydrogen' ? preferredThinking : ThinkingLevel.LOW
-          }
+          responseMimeType: 'application/json'
         };
+        if (model === 'gemini-4-hydrogen') {
+          config.thinkingConfig = { thinkingLevel: preferredThinking };
+        }
 
         const response = await withTimeout(
           ai.models.generateContent({
@@ -208,7 +227,8 @@ async function generateContentWithFallback(
         }
         throw new Error('Model mengembalikan respons kosong.');
       } catch (err: any) {
-        console.warn(`[Gemini] Model ${model} attempt ${attempt + 1} gagal (${Date.now() - startedAt}ms):`, err?.message);
+        const elapsed = Date.now() - startedAt;
+        console.warn(`[Gemini] Model ${model} attempt ${attempt + 1} gagal (${elapsed}ms):`, err?.message);
         lastError = err;
         const msgLower = String(err?.message || '').toLowerCase();
         const isUnavailable = err?.status === 503 || msgLower.includes('503') || msgLower.includes('unavailable') || msgLower.includes('high demand');
@@ -220,7 +240,7 @@ async function generateContentWithFallback(
           break;
         }
 
-        if (isUnavailable && attempt === 0) {
+        if (isUnavailable && attempt === 0 && elapsed < 12000) {
           await new Promise((resolve) => setTimeout(resolve, 400));
           continue;
         }
@@ -279,7 +299,7 @@ async function startServer() {
       return res.status(200).json({ status: 'ready', endpoint: req.path });
     }
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = getServerGeminiKey();
       if (!apiKey) {
         return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing.' });
       }
@@ -642,7 +662,7 @@ Kembalikan respons DALAM FORMAT JSON MURNI yang valid dengan struktur persis ber
       return res.json({ status: 'ready', endpoint: req.path });
     }
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = getServerGeminiKey();
       if (!apiKey) {
         return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing.' });
       }
@@ -666,7 +686,7 @@ Kembalikan respons DALAM FORMAT JSON MURNI yang valid dengan struktur persis ber
       return res.json({ status: 'ready', endpoint: req.path });
     }
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = getServerGeminiKey();
       if (!apiKey) {
         return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing.' });
       }
@@ -706,7 +726,7 @@ Kembalikan respons DALAM FORMAT JSON MURNI yang valid dengan struktur persis ber
       return res.status(200).json({ status: 'ready', endpoint: req.path });
     }
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = getServerGeminiKey();
       if (!apiKey) {
         return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing.' });
       }
@@ -774,6 +794,15 @@ Susun berurutan dari Mudah -> Sedang -> Sukar dan pastikan jumlah totalnya TEPAT
       prompt += `]`;
 
       const parsedData = await generateContentWithFallback(ai, prompt, ThinkingLevel.LOW);
+      if (Array.isArray(parsedData)) {
+        return res.json(parsedData);
+      }
+      if (parsedData && typeof parsedData === 'object') {
+        const unwrapped = parsedData.questions || parsedData.soal || parsedData.items || parsedData.data;
+        if (Array.isArray(unwrapped)) {
+          return res.json(unwrapped);
+        }
+      }
       res.json(parsedData);
     } catch (error: any) {
       console.error('Error generating questions:', error);
@@ -794,7 +823,7 @@ Susun berurutan dari Mudah -> Sedang -> Sukar dan pastikan jumlah totalnya TEPAT
       return res.status(200).json({ status: 'ready', endpoint: req.path });
     }
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = getServerGeminiKey();
       if (!apiKey) {
         return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing.' });
       }
@@ -842,7 +871,7 @@ Berikan penilaian dalam format JSON dengan struktur:
       return res.status(200).json({ status: 'ready', endpoint: req.path });
     }
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = getServerGeminiKey();
       if (!apiKey) {
         return res.status(500).json({ error: 'GEMINI_API_KEY environment variable is missing.' });
       }
@@ -1265,7 +1294,7 @@ PASTIKAN seluruh array pertemuan berjumlah ${totalMeetings} item, dengan alur ru
       }
 
       const targetJenjang = jenjang || 'SMA / MA (Sekolah Menengah Atas)';
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = getServerGeminiKey();
 
       if (!apiKey) {
         console.warn('GEMINI_API_KEY belum dikonfigurasi, mengembalikan data kurikulum resmi BSKAP 046/2025.');
@@ -1364,6 +1393,13 @@ Pastikan array 'elemen' dan 'capaianPerFase' selalu terisi data array valid.`;
   // Fallback for any unhandled /api/* request to prevent Vite static handler 405
   app.all('/api/*', (req, res) => {
     res.status(404).json({ error: `API route ${req.path} tidak ditemukan.` });
+  });
+
+  // Ensure any Express/middleware error on /api/* returns JSON rather than HTML 500
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('[API Middleware Error]', err);
+    const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+    res.status(status).json({ error: cleanAiErrorMessage(err) });
   });
 
 

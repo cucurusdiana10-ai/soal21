@@ -1,4 +1,4 @@
-import { handleQuestionsGeneration } from './_gemini';
+import { handleQuestionsGeneration } from './_gemini.js';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -16,7 +16,7 @@ export default async function handler(req: any, res: any) {
     return res.status(200).json({ 
       status: 'ready', 
       endpoint: '/api/generate-questions',
-      hasKey: Boolean(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)
+      hasKey: Boolean(process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.VITE_GEMINI_API_KEY)
     });
   }
 
@@ -25,14 +25,17 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.VITE_GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({
-        error: 'GEMINI_API_KEY belum terdeteksi di Vercel Functions. Pastikan setelah menambahkan variabel GEMINI_API_KEY di Vercel Dashboard, Anda telah melakukan REDEPLOY.'
+        error: 'GEMINI_API_KEY belum terdeteksi di server environment. Pastikan variabel GEMINI_API_KEY telah diatur dan aplikasi sudah di-redeploy.'
       });
     }
 
     let body = req.body;
+    if (Buffer.isBuffer(body)) {
+      body = body.toString('utf8');
+    }
     if (typeof body === 'string') {
       try {
         body = JSON.parse(body);

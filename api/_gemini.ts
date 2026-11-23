@@ -1,11 +1,11 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { getCuratedCpDataset } from '../src/lib/cpDatabase';
-import { resolveRelevantYoutubeVideo } from '../src/lib/youtubeLibrary';
+import { getCuratedCpDataset } from '../src/lib/cpDatabase.js';
+import { resolveRelevantYoutubeVideo } from '../src/lib/youtubeLibrary.js';
 import {
   buildAnalyzeModulPrompt,
   buildMultiFormatMaterialPrompt,
   buildCreativeAssistantPrompt
-} from '../src/lib/bahanAjarPrompts';
+} from '../src/lib/bahanAjarPrompts.js';
 
 export interface LiveYoutubeItem {
   id: string;
@@ -100,6 +100,15 @@ function isValidCustomVideoUrl(url?: string): boolean {
   );
 }
 
+function tryParseJsonCandidate(candidate: string) {
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const withoutTrailingCommas = candidate.replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(withoutTrailingCommas);
+  }
+}
+
 export function parseJsonSafely(text: string) {
   if (!text) throw new Error('Respon AI kosong');
   let cleaned = text.trim();
@@ -108,7 +117,7 @@ export function parseJsonSafely(text: string) {
   }
 
   try {
-    return JSON.parse(cleaned);
+    return tryParseJsonCandidate(cleaned);
   } catch {
     const firstBrace = cleaned.indexOf('{');
     const lastBrace = cleaned.lastIndexOf('}');
@@ -117,13 +126,32 @@ export function parseJsonSafely(text: string) {
 
     if (firstBrace !== -1 && lastBrace > firstBrace && (firstBracket === -1 || firstBrace < firstBracket)) {
       const candidate = cleaned.slice(firstBrace, lastBrace + 1);
-      return JSON.parse(candidate);
+      return tryParseJsonCandidate(candidate);
     } else if (firstBracket !== -1 && lastBracket > firstBracket) {
       const candidate = cleaned.slice(firstBracket, lastBracket + 1);
-      return JSON.parse(candidate);
+      return tryParseJsonCandidate(candidate);
     }
     throw new Error('Gagal mengurai respon AI ke format JSON.');
   }
+}
+
+export function cleanAiErrorMessage(err: any): string {
+  if (!err) return 'Gagal memproses permintaan ke AI Gemini.';
+  let msg = typeof err === 'string' ? err : err.message || '';
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed.error?.message) {
+      msg = parsed.error.message;
+    }
+  } catch {}
+
+  if (msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand')) {
+    return 'Layanan AI Google Gemini sedang mengalami lonjakan beban sesaat. Silakan coba beberapa detik lagi.';
+  }
+  if (msg.includes('429') || msg.toLowerCase().includes('quota') || msg.toLowerCase().includes('resource_exhausted')) {
+    return 'Kuota permintaan AI telah mencapai batas sesaat. Mohon tunggu beberapa detik sebelum mencoba kembali.';
+  }
+  return msg || 'Gagal memproses permintaan ke AI Gemini.';
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -148,18 +176,25 @@ export async function generateContentWithFallback(
   preferredThinking: ThinkingLevel = ThinkingLevel.LOW
 ) {
   const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
-  const attemptTimeoutMs = preferredThinking === ThinkingLevel.MEDIUM ? 45000 : 28000;
   let lastError: any = null;
 
   for (const model of models) {
+    const attemptTimeoutMs =
+      model === 'gemini-4-hydrogen'
+        ? preferredThinking === ThinkingLevel.MEDIUM
+          ? 36000
+          : 30000
+        : 22000;
+
     for (let attempt = 0; attempt < 2; attempt++) {
+      const startedAt = Date.now();
       try {
         const config: Record<string, any> = {
-          responseMimeType: 'application/json',
-          thinkingConfig: {
-            thinkingLevel: model === 'gemini-4-hydrogen' ? preferredThinking : ThinkingLevel.LOW
-          }
+          responseMimeType: 'application/json'
         };
+        if (model === 'gemini-4-hydrogen') {
+          config.thinkingConfig = { thinkingLevel: preferredThinking };
+        }
         const response = await withTimeout(
           ai.models.generateContent({
             model,
@@ -174,8 +209,10 @@ export async function generateContentWithFallback(
         if (text) {
           return parseJsonSafely(text);
         }
+        throw new Error('Model mengembalikan respons kosong.');
       } catch (err: any) {
-        console.warn(`Model ${model} attempt ${attempt + 1} gagal atau sibuk:`, err?.message);
+        const elapsed = Date.now() - startedAt;
+        console.warn(`Model ${model} attempt ${attempt + 1} gagal atau sibuk (${elapsed}ms):`, err?.message);
         lastError = err;
         const msgLower = String(err?.message || '').toLowerCase();
         const isUnavailable = err?.status === 503 || msgLower.includes('503') || msgLower.includes('unavailable') || msgLower.includes('high demand');
@@ -186,7 +223,7 @@ export async function generateContentWithFallback(
         if (isNotFound || isQuotaOrRateLimit || isTimeout) {
           break;
         }
-        if (isUnavailable && attempt === 0) {
+        if (isUnavailable && attempt === 0 && elapsed < 12000) {
           await new Promise((resolve) => setTimeout(resolve, 400));
           continue;
         }
@@ -195,7 +232,7 @@ export async function generateContentWithFallback(
     }
   }
 
-  throw lastError || new Error('Gagal memproses permintaan ke AI Gemini.');
+  throw new Error(cleanAiErrorMessage(lastError));
 }
 
 export async function handleMaterialGeneration(body: any, apiKey: string) {
@@ -451,7 +488,13 @@ Susun berurutan dari Mudah -> Sedang -> Sukar dan pastikan jumlah totalnya TEPAT
   prompt += `  }\n`;
   prompt += `]`;
 
-  return await generateContentWithFallback(ai, prompt, ThinkingLevel.LOW);
+  const parsed = await generateContentWithFallback(ai, prompt, ThinkingLevel.LOW);
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    const unwrapped = parsed.questions || parsed.soal || parsed.items || parsed.data;
+    if (Array.isArray(unwrapped)) return unwrapped;
+  }
+  return parsed;
 }
 
 export async function handleGradeEssayGeneration(body: any, apiKey: string) {

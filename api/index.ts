@@ -7,8 +7,8 @@ import {
   handleAnalyzeModulGeneration,
   handleMaterialAssistantGeneration,
   searchLiveYoutubeVideos
-} from './_gemini';
-import { resolveRelevantYoutubeVideo } from '../src/lib/youtubeLibrary';
+} from './_gemini.js';
+import { resolveRelevantYoutubeVideo } from '../src/lib/youtubeLibrary.js';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -59,10 +59,10 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.VITE_GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({
-        error: 'GEMINI_API_KEY environment variable is missing di hosting Vercel. Silakan tambahkan GEMINI_API_KEY pada Settings -> Environment Variables di Vercel.'
+        error: 'GEMINI_API_KEY environment variable is missing di server.'
       });
     }
 

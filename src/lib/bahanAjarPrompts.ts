@@ -1,9 +1,9 @@
-import {
+import type {
   BahanAjarFormatId,
   CreativeAssistantActionId,
   ModulAnalysisResult,
   StudentDifficultyLevel
-} from '../types/bahanAjar';
+} from '../types/bahanAjar.js';
 
 export function buildAnalyzeModulPrompt(input: {
   modulTitle?: string;

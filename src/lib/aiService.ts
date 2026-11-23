@@ -96,12 +96,20 @@ async function postApiWithFallback(endpoints: string[], payload: any, timeoutMs:
       if (contentType.includes('application/json')) {
         try {
           const errJson = JSON.parse(rawText);
-          lastErrorMsg = errJson.error || `Server error (${res.status})`;
+          lastErrorMsg = errJson.error || errJson.message || `Server error (${res.status})`;
         } catch {
           lastErrorMsg = `Server error (${res.status})`;
         }
       } else {
-        lastErrorMsg = `Server error (${res.status})`;
+        const lowerRaw = rawText.toLowerCase();
+        if (lowerRaw.includes('timeout') || lowerRaw.includes('function_invocation_timeout')) {
+          lastErrorMsg = 'Permintaan AI ke server melebihi batas waktu (timeout). Silakan coba ulangi atau kurangi jumlah format/soal.';
+        } else if (lowerRaw.includes('err_module_not_found') || lowerRaw.includes('function_invocation_failed')) {
+          lastErrorMsg = `Server gagal menjalankan fungsi AI (${res.status}). Pastikan seluruh modul server terpasang dan GEMINI_API_KEY aktif.`;
+        } else {
+          const cleanSnippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+          lastErrorMsg = cleanSnippet ? `Server error (${res.status}): ${cleanSnippet}` : `Server error (${res.status})`;
+        }
       }
       break;
     } catch (err: any) {
