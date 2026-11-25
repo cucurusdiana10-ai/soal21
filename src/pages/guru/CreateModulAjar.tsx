@@ -26,7 +26,8 @@ import {
   Filter,
   Bookmark,
   ClipboardList,
-  CheckSquare
+  CheckSquare,
+  AlertTriangle
 } from 'lucide-react';
 import { generateModulAjarApi, formatAiErrorMessage } from '../../lib/aiService';
 import { exportModulAjarToDocx } from '../../lib/modulDocxGenerator';
@@ -223,6 +224,7 @@ export default function CreateModulAjar() {
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
 
   // School and User identity state
   const [schoolSettings, setSchoolSettings] = useState({
@@ -374,15 +376,17 @@ export default function CreateModulAjar() {
 
   const selectedSubjectFinal = formData.subject === 'OTHER' ? formData.customSubject : formData.subject;
 
-  const handleGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runModulGeneration = async () => {
     if (!selectedSubjectFinal) {
-      return alert('Pilih atau isi mata pelajaran yang diampu.');
+      setGenerateError('Pilih atau isi mata pelajaran yang diampu.');
+      return;
     }
     if (!formData.cp || formData.cp.trim().length < 15) {
-      return alert('Masukkan Capaian Pembelajaran (CP) dengan lebih lengkap.');
+      setGenerateError('Masukkan Capaian Pembelajaran (CP) dengan lebih lengkap.');
+      return;
     }
 
+    setGenerateError(null);
     setLoading(true);
     setIsEditing(false);
     setSavedSuccess(false);
@@ -465,10 +469,15 @@ export default function CreateModulAjar() {
         }
       }
     } catch (err: any) {
-      alert(formatAiErrorMessage(err));
+      setGenerateError(formatAiErrorMessage(err));
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runModulGeneration();
   };
 
   const handleToggleEdit = async () => {
@@ -1105,6 +1114,35 @@ export default function CreateModulAjar() {
                   />
                 </div>
               </div>
+
+              {generateError && (
+                <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-950">
+                  <div className="flex items-start gap-2.5 text-xs sm:text-sm">
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Gagal Meracik Modul Ajar</p>
+                      <p className="text-amber-900 mt-0.5">{generateError}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => runModulGeneration()}
+                      disabled={loading}
+                      className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                    >
+                      Coba Lagi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGenerateError(null)}
+                      className="px-2.5 py-2 text-amber-800 hover:bg-amber-100 rounded-lg text-xs font-semibold transition cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Submit button */}
               <div className="flex items-center justify-end pt-2">

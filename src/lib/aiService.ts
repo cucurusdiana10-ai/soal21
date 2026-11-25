@@ -44,6 +44,9 @@ export function formatAiErrorMessage(err: any): string {
     }
   } catch {}
 
+  if (msg.includes('Settings > Secrets')) {
+    return msg;
+  }
   if (msg.includes('AbortError') || msg.toLowerCase().includes('timeout') || msg.toLowerCase().includes('aborted')) {
     return 'Permintaan ke server AI melebihi batas waktu. Silakan coba klik ulang atau kurangi jumlah format/soal sekaligus.';
   }
@@ -51,77 +54,108 @@ export function formatAiErrorMessage(err: any): string {
     return 'Layanan AI Google Gemini sedang mengalami lonjakan beban sesaat. Silakan klik tombol buat/racik kembali.';
   }
   if (msg.includes('429') || msg.toLowerCase().includes('quota') || msg.toLowerCase().includes('resource_exhausted')) {
-    return 'Kuota permintaan AI telah mencapai batas sesaat. Mohon tunggu beberapa saat sebelum mencoba kembali.';
+    return 'Kuota permintaan AI Google Gemini telah mencapai batas (429). Mohon tunggu beberapa saat, atau pilih API key aktif pada Settings > Secrets.';
   }
   return msg || 'Gagal memproses AI.';
 }
 
 async function postApiWithFallback(endpoints: string[], payload: any, timeoutMs: number = 60000) {
   let lastErrorMsg = '';
+  const overallStart = Date.now();
 
   for (const url of endpoints) {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    let shouldBreakOuter = false;
 
-    try {
-      console.log('[AI API] Mengirim POST ke server:', url);
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      });
-
-      const contentType = res.headers.get('content-type') || '';
-      const rawText = await res.text();
-
-      console.log('[AI API] Status respon:', url, res.status);
-
-      if (res.ok) {
-        if (contentType.includes('application/json')) {
-          return JSON.parse(rawText);
-        }
-        return parseJsonSafely(rawText);
-      }
-
-      if (res.status === 405 || res.status === 404) {
-        console.warn(`[AI API] Endpoint ${url} merespons ${res.status}. Mencoba endpoint alternatif...`);
-        lastErrorMsg = `Endpoint server ${url} tidak tersedia (${res.status})`;
-        continue;
-      }
-
-      if (contentType.includes('application/json')) {
-        try {
-          const errJson = JSON.parse(rawText);
-          lastErrorMsg = errJson.error || errJson.message || `Server error (${res.status})`;
-        } catch {
-          lastErrorMsg = `Server error (${res.status})`;
-        }
-      } else {
-        const lowerRaw = rawText.toLowerCase();
-        if (lowerRaw.includes('timeout') || lowerRaw.includes('function_invocation_timeout')) {
-          lastErrorMsg = 'Permintaan AI ke server melebihi batas waktu (timeout). Silakan coba ulangi atau kurangi jumlah format/soal.';
-        } else if (lowerRaw.includes('err_module_not_found') || lowerRaw.includes('function_invocation_failed')) {
-          lastErrorMsg = `Server gagal menjalankan fungsi AI (${res.status}). Pastikan seluruh modul server terpasang dan GEMINI_API_KEY aktif.`;
-        } else {
-          const cleanSnippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
-          lastErrorMsg = cleanSnippet ? `Server error (${res.status}): ${cleanSnippet}` : `Server error (${res.status})`;
-        }
-      }
-      break;
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        lastErrorMsg = 'Permintaan ke server AI melebihi batas waktu (timeout). Silakan coba kembali.';
+    for (let clientAttempt = 0; clientAttempt < 2; clientAttempt++) {
+      const elapsedSoFar = Date.now() - overallStart;
+      const remainingMs = timeoutMs - elapsedSoFar;
+      if (remainingMs < 5000) {
+        shouldBreakOuter = true;
         break;
       }
-      console.warn('[AI API] Gagal terhubung ke endpoint:', url, err?.message);
-      lastErrorMsg = err?.message || 'Koneksi ke server backend gagal.';
-    } finally {
-      window.clearTimeout(timer);
+
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), remainingMs);
+
+      try {
+        console.log(`[AI API] Mengirim POST ke server (attempt ${clientAttempt + 1}):`, url);
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+
+        const contentType = res.headers.get('content-type') || '';
+        const rawText = await res.text();
+
+        console.log('[AI API] Status respon:', url, res.status);
+
+        if (res.ok) {
+          if (contentType.includes('application/json')) {
+            return JSON.parse(rawText);
+          }
+          return parseJsonSafely(rawText);
+        }
+
+        if (res.status === 405 || res.status === 404) {
+          console.warn(`[AI API] Endpoint ${url} merespons ${res.status}. Mencoba endpoint alternatif...`);
+          lastErrorMsg = `Endpoint server ${url} tidak tersedia (${res.status})`;
+          break;
+        }
+
+        if (contentType.includes('application/json')) {
+          try {
+            const errJson = JSON.parse(rawText);
+            lastErrorMsg = errJson.error || errJson.message || `Server error (${res.status})`;
+          } catch {
+            lastErrorMsg = `Server error (${res.status})`;
+          }
+        } else {
+          const lowerRaw = rawText.toLowerCase();
+          if (lowerRaw.includes('timeout') || lowerRaw.includes('function_invocation_timeout')) {
+            lastErrorMsg = 'Permintaan AI ke server melebihi batas waktu (timeout). Silakan coba ulangi atau kurangi jumlah format/soal.';
+          } else if (lowerRaw.includes('err_module_not_found') || lowerRaw.includes('function_invocation_failed')) {
+            lastErrorMsg = `Server gagal menjalankan fungsi AI (${res.status}). Pastikan seluruh modul server terpasang dan GEMINI_API_KEY aktif.`;
+          } else {
+            const cleanSnippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+            lastErrorMsg = cleanSnippet ? `Server error (${res.status}): ${cleanSnippet}` : `Server error (${res.status})`;
+          }
+        }
+
+        const errLower = lastErrorMsg.toLowerCase();
+        const isTransientBusy =
+          res.status === 503 ||
+          errLower.includes('lonjakan beban') ||
+          errLower.includes('503') ||
+          errLower.includes('unavailable') ||
+          errLower.includes('high demand');
+
+        if (isTransientBusy && clientAttempt === 0 && timeoutMs - (Date.now() - overallStart) > 15000) {
+          await new Promise((resolve) => setTimeout(resolve, 2500));
+          continue;
+        }
+
+        shouldBreakOuter = true;
+        break;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          lastErrorMsg = 'Permintaan ke server AI melebihi batas waktu (timeout). Silakan coba kembali.';
+          shouldBreakOuter = true;
+          break;
+        }
+        console.warn('[AI API] Gagal terhubung ke endpoint:', url, err?.message);
+        lastErrorMsg = err?.message || 'Koneksi ke server backend gagal.';
+        break;
+      } finally {
+        window.clearTimeout(timer);
+      }
     }
+
+    if (shouldBreakOuter) break;
   }
 
   if (!lastErrorMsg || lastErrorMsg.includes('405') || lastErrorMsg.includes('404')) {

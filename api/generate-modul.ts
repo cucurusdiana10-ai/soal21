@@ -46,7 +46,8 @@ export default async function handler(req: any, res: any) {
     return res.status(200).json(result);
   } catch (err: any) {
     console.error('Error in /api/generate-modul:', err);
-    return res.status(500).json({
+    const status = typeof err?.httpStatus === 'number' ? err.httpStatus : 500;
+    return res.status(status).json({
       error: err?.message || 'Gagal menghasilkan Modul Ajar AI'
     });
   }
