@@ -18,10 +18,14 @@ import {
   Info, 
   Check, 
   AlertTriangle,
-  Filter 
+  Filter,
+  FileText,
+  Loader2,
+  KeyRound
 } from 'lucide-react';
 import { User } from '../../types';
 import * as XLSX from 'xlsx';
+import html2pdf from 'html2pdf.js';
 
 interface UserManagementProps {
   role: 'admin' | 'guru' | 'siswa';
@@ -61,6 +65,16 @@ export default function UserManagement({ role, title }: UserManagementProps) {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+
+  // Quick Change Password modal states (for guru & siswa)
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [passwordTargetUser, setPasswordTargetUser] = useState<User | null>(null);
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [confirmUserPassword, setConfirmUserPassword] = useState('');
+  const [showQuickNewPass, setShowQuickNewPass] = useState(false);
+  const [showQuickConfirmPass, setShowQuickConfirmPass] = useState(false);
+  const [passwordModalError, setPasswordModalError] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modalFileInputRef = useRef<HTMLInputElement>(null);
@@ -87,10 +101,27 @@ export default function UserManagement({ role, title }: UserManagementProps) {
   const [studentClasses, setStudentClasses] = useState<Record<string, { id: string; name: string }>>({});
   const [classList, setClassList] = useState<{ id: string; name: string }[]>([]);
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('');
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [schoolInfo, setSchoolInfo] = useState<{
+    nama_sekolah: string;
+    npsn: string;
+    tahun_pelajaran: string;
+    semester: string;
+  }>({
+    nama_sekolah: 'SMAN 21 Garut',
+    npsn: '',
+    tahun_pelajaran: '',
+    semester: ''
+  });
 
   useEffect(() => {
     fetchClasses();
-  }, []);
+    if (role === 'siswa') {
+      fetchSchoolInfo();
+    }
+  }, [role]);
 
   useEffect(() => {
     fetchUsers();
@@ -99,6 +130,18 @@ export default function UserManagement({ role, title }: UserManagementProps) {
   async function fetchClasses() {
     const { data } = await supabase.from('classes').select('id, name').order('name');
     if (data) setClassList(data);
+  }
+
+  async function fetchSchoolInfo() {
+    const { data } = await supabase.from('app_settings').select('*').limit(1).maybeSingle();
+    if (data) {
+      setSchoolInfo({
+        nama_sekolah: data.nama_sekolah || 'SMAN 21 Garut',
+        npsn: data.npsn || '',
+        tahun_pelajaran: data.tahun_pelajaran || '',
+        semester: data.semester || ''
+      });
+    }
   }
 
   async function fetchUsers() {
@@ -187,6 +230,348 @@ export default function UserManagement({ role, title }: UserManagementProps) {
     }
     setLoading(false);
   }
+
+  interface ExportStudentRow {
+    id: string;
+    name: string;
+    username: string;
+    password: string;
+    classId: string;
+    className: string;
+    status: 'active' | 'inactive';
+  }
+
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+
+  const fetchSortedStudentsForExport = async (): Promise<ExportStudentRow[]> => {
+    const allStudents: User[] = [];
+    const chunkSize = 1000;
+    let offset = 0;
+
+    while (true) {
+      let query = supabase
+        .from('users')
+        .select('id, role, username, password, name, status')
+        .eq('role', 'siswa')
+        .order('name', { ascending: true })
+        .range(offset, offset + chunkSize - 1);
+
+      if (search.trim()) {
+        query = query.or(`name.ilike.%${search.trim()}%,username.ilike.%${search.trim()}%`);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+
+      allStudents.push(...(data as User[]));
+      if (data.length < chunkSize) break;
+      offset += chunkSize;
+    }
+
+    const classMap: Record<string, { id: string; name: string }> = {};
+    let csOffset = 0;
+
+    while (true) {
+      const { data: csData, error: csError } = await supabase
+        .from('class_students')
+        .select('student_id, class:classes(id, name)')
+        .range(csOffset, csOffset + chunkSize - 1);
+
+      if (csError) throw csError;
+      if (!csData || csData.length === 0) break;
+
+      csData.forEach((cs: any) => {
+        if (cs.class) {
+          classMap[cs.student_id] = cs.class;
+        }
+      });
+
+      if (csData.length < chunkSize) break;
+      csOffset += chunkSize;
+    }
+
+    let rows: ExportStudentRow[] = allStudents.map((u) => ({
+      id: u.id,
+      name: (u.name || '').trim() || '-',
+      username: u.username || '-',
+      password: u.password || '-',
+      classId: classMap[u.id]?.id || '',
+      className: classMap[u.id]?.name || 'Belum Ada Kelas',
+      status: u.status === 'inactive' ? 'inactive' : 'active'
+    }));
+
+    if (selectedClassFilter) {
+      rows = rows.filter((r) => r.classId === selectedClassFilter);
+    }
+
+    rows.sort((a, b) => {
+      const classA = a.className === 'Belum Ada Kelas' ? 'zzz_belum_ada_kelas' : a.className;
+      const classB = b.className === 'Belum Ada Kelas' ? 'zzz_belum_ada_kelas' : b.className;
+      const classCmp = classA.localeCompare(classB, 'id', { numeric: true, sensitivity: 'base' });
+      if (classCmp !== 0) return classCmp;
+      return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
+    });
+
+    return rows;
+  };
+
+  const handleExportStudentsExcel = async () => {
+    if (role !== 'siswa') return;
+    setExportingExcel(true);
+    setExportFeedback(null);
+
+    try {
+      const rows = await fetchSortedStudentsForExport();
+      if (rows.length === 0) {
+        setExportFeedback({
+          type: 'error',
+          message: 'Tidak ada data siswa yang ditemukan untuk diunduh.'
+        });
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+
+      const header = ['NO', 'KELAS', 'NAMA_LENGKAP', 'USERNAME_NISN', 'PASSWORD', 'STATUS'];
+      const sheetRows = rows.map((row, index) => [
+        index + 1,
+        row.className,
+        row.name,
+        row.username,
+        row.password,
+        row.status === 'active' ? 'Aktif' : 'Non-aktif'
+      ]);
+
+      const wsStudents = XLSX.utils.aoa_to_sheet([header, ...sheetRows]);
+      wsStudents['!cols'] = [
+        { wch: 6 },
+        { wch: 18 },
+        { wch: 34 },
+        { wch: 20 },
+        { wch: 18 },
+        { wch: 12 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsStudents, 'DATA_SISWA_PER_KELAS');
+
+      // Rekap per kelas
+      const classSummaryMap = new Map<string, { total: number; active: number; inactive: number }>();
+      rows.forEach((row) => {
+        const current = classSummaryMap.get(row.className) || { total: 0, active: 0, inactive: 0 };
+        current.total += 1;
+        if (row.status === 'active') current.active += 1;
+        else current.inactive += 1;
+        classSummaryMap.set(row.className, current);
+      });
+
+      const summaryHeader = ['NO', 'KELAS', 'JUMLAH_SISWA', 'AKTIF', 'NON_AKTIF'];
+      const summaryRows = Array.from(classSummaryMap.entries()).map(([clsName, stats], idx) => [
+        idx + 1,
+        clsName,
+        stats.total,
+        stats.active,
+        stats.inactive
+      ]);
+      const wsSummary = XLSX.utils.aoa_to_sheet([summaryHeader, ...summaryRows]);
+      wsSummary['!cols'] = [
+        { wch: 6 },
+        { wch: 22 },
+        { wch: 15 },
+        { wch: 12 },
+        { wch: 12 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsSummary, 'REKAP_PER_KELAS');
+
+      const selectedClassName = selectedClassFilter
+        ? classList.find((c) => c.id === selectedClassFilter)?.name
+        : '';
+      const safeSuffix = selectedClassName
+        ? `Kelas_${selectedClassName.replace(/[^a-zA-Z0-9_-]+/g, '_')}_`
+        : 'Semua_Kelas_';
+      const dateStr = new Date().toISOString().slice(0, 10);
+
+      XLSX.writeFile(wb, `Data_Siswa_Per_Kelas_${safeSuffix}${dateStr}.xlsx`);
+      setExportFeedback({
+        type: 'success',
+        message: `Berhasil mengunduh file Excel berisi ${rows.length} data siswa (${classSummaryMap.size} kelas).`
+      });
+    } catch (err: any) {
+      setExportFeedback({
+        type: 'error',
+        message: 'Gagal mengunduh Excel: ' + (err?.message || 'Terjadi kesalahan sistem.')
+      });
+    } finally {
+      setExportingExcel(false);
+    }
+  };
+
+  const handleExportStudentsPdf = async () => {
+    if (role !== 'siswa') return;
+    setExportingPdf(true);
+    setExportFeedback(null);
+
+    try {
+      const rows = await fetchSortedStudentsForExport();
+      if (rows.length === 0) {
+        setExportFeedback({
+          type: 'error',
+          message: 'Tidak ada data siswa yang ditemukan untuk dicetak ke PDF.'
+        });
+        return;
+      }
+
+      // Group rows by className in already-sorted order
+      const groupedClasses: { className: string; students: ExportStudentRow[] }[] = [];
+      const groupIndexMap = new Map<string, number>();
+
+      rows.forEach((row) => {
+        const existingIdx = groupIndexMap.get(row.className);
+        if (existingIdx !== undefined) {
+          groupedClasses[existingIdx].students.push(row);
+        } else {
+          groupIndexMap.set(row.className, groupedClasses.length);
+          groupedClasses.push({ className: row.className, students: [row] });
+        }
+      });
+
+      const selectedClassName = selectedClassFilter
+        ? classList.find((c) => c.id === selectedClassFilter)?.name || ''
+        : '';
+      const printDate = new Date().toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
+      });
+
+      const container = document.createElement('div');
+      container.style.width = '100%';
+      container.style.backgroundColor = '#ffffff';
+      container.style.color = '#0f172a';
+      container.style.fontFamily = 'Arial, Helvetica, sans-serif';
+      container.style.fontSize = '11px';
+      container.style.lineHeight = '1.4';
+      container.style.padding = '4px';
+
+      const classSectionsHtml = groupedClasses
+        .map((group) => {
+          const rowsHtml = group.students
+            .map((student, idx) => {
+              const rowBg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+              const statusBg = student.status === 'active' ? '#dcfce7' : '#fee2e2';
+              const statusColor = student.status === 'active' ? '#166534' : '#991b1b';
+              const statusText = student.status === 'active' ? 'Aktif' : 'Non-aktif';
+              return `
+                <tr style="background-color: ${rowBg}; page-break-inside: avoid; break-inside: avoid;">
+                  <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; color: #475569; font-weight: 600;">${idx + 1}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px 8px; color: #0f172a; font-weight: 600;">${escapeHtml(student.name)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px 8px; font-family: 'Courier New', monospace; color: #1e293b;">${escapeHtml(student.username)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px 8px; font-family: 'Courier New', monospace; color: #1e293b; font-weight: 700;">${escapeHtml(student.password)}</td>
+                  <td style="border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center;">
+                    <span style="display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 9.5px; font-weight: 700; background-color: ${statusBg}; color: ${statusColor};">${statusText}</span>
+                  </td>
+                </tr>
+              `;
+            })
+            .join('');
+
+          return `
+            <div style="margin-bottom: 18px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; background-color: #eff6ff; border: 1px solid #bfdbfe; border-bottom: none; padding: 7px 10px; page-break-after: avoid; break-after: avoid;">
+                <span style="font-size: 12px; font-weight: 700; color: #1e3a8a;">
+                  ${group.className === 'Belum Ada Kelas' ? 'Belum Ada Kelas' : `Kelas ${escapeHtml(group.className)}`}
+                </span>
+                <span style="font-size: 10.5px; font-weight: 700; color: #1d4ed8;">
+                  ${group.students.length} Siswa
+                </span>
+              </div>
+              <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                <thead style="display: table-header-group;">
+                  <tr style="background-color: #1e293b; color: #ffffff;">
+                    <th style="border: 1px solid #1e293b; padding: 7px 6px; width: 38px; text-align: center; font-size: 10px; text-transform: uppercase;">No</th>
+                    <th style="border: 1px solid #1e293b; padding: 7px 8px; text-align: left; font-size: 10px; text-transform: uppercase;">Nama Lengkap</th>
+                    <th style="border: 1px solid #1e293b; padding: 7px 8px; width: 125px; text-align: left; font-size: 10px; text-transform: uppercase;">Username (NISN)</th>
+                    <th style="border: 1px solid #1e293b; padding: 7px 8px; width: 115px; text-align: left; font-size: 10px; text-transform: uppercase;">Password</th>
+                    <th style="border: 1px solid #1e293b; padding: 7px 6px; width: 78px; text-align: center; font-size: 10px; text-transform: uppercase;">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rowsHtml}
+                </tbody>
+              </table>
+            </div>
+          `;
+        })
+        .join('');
+
+      container.innerHTML = `
+        <div style="border-bottom: 3px double #0f172a; padding-bottom: 10px; margin-bottom: 14px; text-align: center;">
+          <div style="font-size: 15px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.4px;">
+            ${escapeHtml(schoolInfo.nama_sekolah || 'SMAN 21 Garut')}
+          </div>
+          <div style="font-size: 12.5px; font-weight: 700; color: #1e3a8a; margin-top: 2px;">
+            DAFTAR AKUN SISWA PER KELAS (USERNAME &amp; PASSWORD)
+          </div>
+          <div style="font-size: 10px; color: #475569; margin-top: 3px;">
+            ${schoolInfo.npsn ? `NPSN: ${escapeHtml(schoolInfo.npsn)} &bull; ` : ''}${schoolInfo.tahun_pelajaran ? `Tahun Pelajaran ${escapeHtml(schoolInfo.tahun_pelajaran)} (${escapeHtml(schoolInfo.semester || 'Ganjil')}) &bull; ` : ''}Dicetak: ${escapeHtml(printDate)}
+          </div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; margin-bottom: 14px; font-size: 10.5px; color: #334155;">
+          <div>
+            <strong>Filter Kelas:</strong> ${selectedClassName ? `Kelas ${escapeHtml(selectedClassName)}` : 'Semua Kelas'}
+            ${search.trim() ? ` &bull; <strong>Kata Kunci:</strong> "${escapeHtml(search.trim())}"` : ''}
+          </div>
+          <div>
+            <strong>Total:</strong> ${rows.length} Siswa &bull; ${groupedClasses.length} Kelas
+          </div>
+        </div>
+
+        ${classSectionsHtml}
+      `;
+
+      const safeSuffix = selectedClassName
+        ? `Kelas_${selectedClassName.replace(/[^a-zA-Z0-9_-]+/g, '_')}_`
+        : 'Semua_Kelas_';
+      const dateStr = new Date().toISOString().slice(0, 10);
+
+      const pdfOptions = {
+        margin: [10, 10, 12, 10] as [number, number, number, number],
+        filename: `Data_Siswa_Per_Kelas_${safeSuffix}${dateStr}.pdf`,
+        image: { type: 'jpeg' as const, quality: 0.96 },
+        html2canvas: {
+          scale: 2,
+          useCORS: true,
+          logging: false,
+          backgroundColor: '#ffffff'
+        },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
+        pagebreak: { mode: ['css', 'legacy'] }
+      };
+
+      await html2pdf()
+        .set(pdfOptions)
+        .from(container)
+        .save();
+
+      setExportFeedback({
+        type: 'success',
+        message: `Berhasil mengunduh PDF berisi ${rows.length} data siswa yang diurutkan per kelas (${groupedClasses.length} kelas).`
+      });
+    } catch (err: any) {
+      setExportFeedback({
+        type: 'error',
+        message: 'Gagal mengunduh PDF: ' + (err?.message || 'Terjadi kesalahan saat merender dokumen.')
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   // Generate and Download Excel Template for Siswa or Guru
   const handleDownloadTemplate = () => {
@@ -573,6 +958,60 @@ export default function UserManagement({ role, title }: UserManagementProps) {
     setIsDeleteModalOpen(true);
   };
 
+  const openQuickPasswordModal = (user: User) => {
+    setPasswordTargetUser(user);
+    setNewUserPassword('');
+    setConfirmUserPassword('');
+    setShowQuickNewPass(false);
+    setShowQuickConfirmPass(false);
+    setPasswordModalError('');
+    setIsPasswordModalOpen(true);
+  };
+
+  const handleQuickPasswordSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTargetUser) return;
+
+    const trimmedNew = newUserPassword.trim();
+    const trimmedConfirm = confirmUserPassword.trim();
+
+    if (trimmedNew.length < 6) {
+      setPasswordModalError('Kata sandi baru minimal harus terdiri dari 6 karakter.');
+      return;
+    }
+    if (/\s/.test(trimmedNew)) {
+      setPasswordModalError('Kata sandi tidak boleh mengandung spasi.');
+      return;
+    }
+    if (trimmedNew !== trimmedConfirm) {
+      setPasswordModalError('Konfirmasi kata sandi tidak cocok.');
+      return;
+    }
+
+    setPasswordModalError('');
+    setPasswordSaving(true);
+
+    try {
+      const { error } = await supabase
+        .from('users')
+        .update({ password: trimmedNew })
+        .eq('id', passwordTargetUser.id);
+
+      if (error) throw error;
+
+      setIsPasswordModalOpen(false);
+      setExportFeedback({
+        type: 'success',
+        message: `Kata sandi akun ${passwordTargetUser.name} (${passwordTargetUser.username}) berhasil diperbarui.`
+      });
+      fetchUsers();
+    } catch (err: any) {
+      setPasswordModalError(err?.message || 'Gagal mengubah kata sandi akun.');
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -719,6 +1158,40 @@ export default function UserManagement({ role, title }: UserManagementProps) {
             </>
           )}
 
+          {role === 'siswa' && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportStudentsExcel}
+                disabled={exportingExcel || exportingPdf}
+                className="px-3.5 py-2.5 bg-teal-600 text-white rounded-xl text-sm font-semibold flex items-center justify-center hover:bg-teal-700 disabled:opacity-60 transition-all shadow-sm active:scale-95"
+                title="Unduh Data Siswa (Urut Per Kelas + Username & Password) dalam format Excel"
+              >
+                {exportingExcel ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-4 h-4 mr-1.5" />
+                )}
+                {exportingExcel ? 'Menyiapkan...' : 'Unduh Excel'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportStudentsPdf}
+                disabled={exportingPdf || exportingExcel}
+                className="px-3.5 py-2.5 bg-rose-600 text-white rounded-xl text-sm font-semibold flex items-center justify-center hover:bg-rose-700 disabled:opacity-60 transition-all shadow-sm active:scale-95"
+                title="Unduh Data Siswa (Urut Per Kelas + Username & Password) dalam format PDF"
+              >
+                {exportingPdf ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <FileText className="w-4 h-4 mr-1.5" />
+                )}
+                {exportingPdf ? 'Membuat PDF...' : 'Unduh PDF'}
+              </button>
+            </>
+          )}
+
           {/* Add User Button */}
           <button 
             onClick={openAddModal}
@@ -729,6 +1202,34 @@ export default function UserManagement({ role, title }: UserManagementProps) {
           </button>
         </div>
       </div>
+
+      {/* Export Feedback Banner */}
+      {exportFeedback && (
+        <div
+          className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm ${
+            exportFeedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {exportFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            )}
+            <span className="font-medium">{exportFeedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportFeedback(null)}
+            className="p-1 rounded-lg hover:bg-black/5 transition-colors shrink-0"
+            aria-label="Tutup pemberitahuan"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Quick Guide Card for Siswa Import */}
       {role === 'siswa' && (
@@ -912,7 +1413,17 @@ export default function UserManagement({ role, title }: UserManagementProps) {
                         {u.status === 'active' ? 'Aktif' : 'Non-aktif'}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-right space-x-1">
+                    <td className="px-6 py-4 text-right space-x-1 whitespace-nowrap">
+                      {(role === 'guru' || role === 'siswa') && (
+                        <button
+                          type="button"
+                          onClick={() => openQuickPasswordModal(u)}
+                          className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors inline-flex"
+                          title="Ubah sandi"
+                        >
+                          <KeyRound className="w-4 h-4" />
+                        </button>
+                      )}
                       <button 
                         onClick={() => openEditModal(u)}
                         className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors inline-flex"
@@ -1348,6 +1859,121 @@ export default function UserManagement({ role, title }: UserManagementProps) {
                 {formLoading ? 'Menghapus...' : 'Hapus'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Quick Change Password Modal (Guru & Siswa) */}
+      {isPasswordModalOpen && passwordTargetUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between p-5 border-b border-gray-100 bg-amber-50/60 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 bg-amber-500 text-white rounded-xl shrink-0">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-gray-900 truncate">
+                    Ubah Sandi Akun {role === 'guru' ? 'Guru' : 'Siswa'}
+                  </h3>
+                  <p className="text-xs text-gray-600 truncate">
+                    {passwordTargetUser.name} ({passwordTargetUser.username})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPasswordModalOpen(false)}
+                className="text-gray-400 hover:text-gray-600 transition-colors p-1.5 rounded-lg hover:bg-gray-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleQuickPasswordSave} className="p-6 space-y-4 overflow-y-auto">
+              {passwordModalError && (
+                <div className="p-3 bg-red-50 text-red-700 text-xs sm:text-sm rounded-xl border border-red-100 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{passwordModalError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Kata Sandi Baru
+                </label>
+                <div className="relative">
+                  <input
+                    type={showQuickNewPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    disabled={passwordSaving}
+                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500 transition-all outline-none pr-10 text-sm"
+                    placeholder="Minimal 6 karakter (tanpa spasi)"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickNewPass((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    {showQuickNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Konfirmasi Kata Sandi Baru
+                </label>
+                <div className="relative">
+                  <input
+                    type={showQuickConfirmPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={confirmUserPassword}
+                    onChange={(e) => setConfirmUserPassword(e.target.value)}
+                    disabled={passwordSaving}
+                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500 transition-all outline-none pr-10 text-sm"
+                    placeholder="Ulangi kata sandi baru"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickConfirmPass((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    {showQuickConfirmPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsPasswordModalOpen(false)}
+                  className="px-4 py-2 text-gray-700 font-medium hover:bg-gray-100 rounded-xl transition-colors text-sm"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={passwordSaving}
+                  className="px-4 py-2 bg-amber-600 text-white font-semibold rounded-xl hover:bg-amber-700 transition-colors disabled:opacity-50 text-sm flex items-center gap-1.5"
+                >
+                  {passwordSaving ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Menyimpan...
+                    </>
+                  ) : (
+                    <>
+                      <KeyRound className="w-4 h-4" />
+                      Simpan Sandi
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

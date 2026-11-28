@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../components/AuthProvider';
-import { LogOut, LayoutDashboard, Users, BookOpen, FileText, CheckSquare, GraduationCap, Shield, Settings, Menu, X, Sparkles, Database, Activity, ClipboardList } from 'lucide-react';
+import { LogOut, LayoutDashboard, Users, BookOpen, FileText, CheckSquare, GraduationCap, Shield, Settings, Menu, X, Sparkles, Database, Activity, ClipboardList, KeyRound } from 'lucide-react';
+import ChangePasswordModal from '../components/ChangePasswordModal';
 
 import AdminDashboard from './admin/AdminDashboard';
 import AppSettings from './admin/AppSettings';
@@ -15,6 +16,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   // Automatically close mobile sidebar whenever route changes
   useEffect(() => {
@@ -128,7 +130,20 @@ export default function Dashboard() {
           </nav>
         </div>
 
-        <div className="p-4 border-t border-gray-100 bg-gray-50/50">
+        <div className="p-4 border-t border-gray-100 bg-gray-50/50 space-y-2">
+          {(user.role === 'guru' || user.role === 'siswa') && (
+            <button
+              type="button"
+              onClick={() => {
+                closeSidebar();
+                setIsChangePasswordOpen(true);
+              }}
+              className="flex items-center justify-center w-full px-4 py-2.5 text-sm font-bold text-blue-700 rounded-xl bg-blue-50 hover:bg-blue-100 transition border border-blue-200 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4 mr-2 flex-shrink-0" />
+              Ubah Sandi
+            </button>
+          )}
           <button
             onClick={handleLogout}
             className="flex items-center justify-center w-full px-4 py-2.5 text-sm font-bold text-red-600 rounded-xl bg-red-50 hover:bg-red-100 transition border border-red-200"
@@ -159,14 +174,28 @@ export default function Dashboard() {
               <p className="text-[10px] text-gray-500 truncate leading-tight">{user.name}</p>
             </div>
           </div>
-          <button
-            onClick={handleLogout}
-            className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
-            title="Keluar Akun"
-          >
-            <LogOut className="w-4 h-4" />
-            <span className="text-[11px] font-bold hidden xs:inline">Keluar</span>
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {(user.role === 'guru' || user.role === 'siswa') && (
+              <button
+                type="button"
+                onClick={() => setIsChangePasswordOpen(true)}
+                className="p-1.5 text-blue-700 hover:bg-blue-50 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+                title="Ubah Sandi"
+                aria-label="Ubah Sandi"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span className="text-[11px] font-bold hidden xs:inline">Sandi</span>
+              </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+              title="Keluar Akun"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="text-[11px] font-bold hidden xs:inline">Keluar</span>
+            </button>
+          </div>
         </header>
 
         <div className="flex-1 p-3 sm:p-4 md:p-8 overflow-y-auto print:p-0 print:overflow-visible">
@@ -231,6 +260,14 @@ export default function Dashboard() {
           </nav>
         )}
       </main>
+
+      {(user.role === 'guru' || user.role === 'siswa') && (
+        <ChangePasswordModal
+          isOpen={isChangePasswordOpen}
+          onClose={() => setIsChangePasswordOpen(false)}
+          user={user}
+        />
+      )}
     </div>
   );
 }

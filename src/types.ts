@@ -2,6 +2,7 @@ export interface User {
   id: string;
   role: 'admin' | 'guru' | 'siswa';
   username: string;
+  password?: string;
   name: string;
   status: 'active' | 'inactive';
   is_exam_locked?: boolean;
