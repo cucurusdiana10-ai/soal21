@@ -5,6 +5,7 @@ import { LogOut, LayoutDashboard, Users, BookOpen, FileText, CheckSquare, Gradua
 import ChangePasswordModal from '../components/ChangePasswordModal';
 
 import AdminDashboard from './admin/AdminDashboard';
+import AdminExamMonitoring from './admin/AdminExamMonitoring';
 import AppSettings from './admin/AppSettings';
 import UserManagement from './admin/UserManagement';
 import ClassManagement from './admin/ClassManagement';
@@ -43,6 +44,7 @@ export default function Dashboard() {
       { path: '/dashboard/guru', icon: Users, label: 'Kelola Guru' },
       { path: '/dashboard/kelas', icon: BookOpen, label: 'Kelola Kelas' },
       { path: '/dashboard/siswa', icon: GraduationCap, label: 'Data Siswa' },
+      { path: '/dashboard/monitoring', icon: Activity, label: 'Monitoring Ujian' },
       { path: '/dashboard/pengaturan', icon: Settings, label: 'Kelola Aplikasi' },
     ],
     guru: [
@@ -207,6 +209,7 @@ export default function Dashboard() {
                 <Route path="/guru" element={<UserManagement role="guru" title="Kelola Guru" />} />
                 <Route path="/kelas" element={<ClassManagement />} />
                 <Route path="/siswa" element={<UserManagement role="siswa" title="Data Siswa" />} />
+                <Route path="/monitoring" element={<AdminExamMonitoring />} />
                 <Route path="/pengaturan" element={<AppSettings />} />
                 <Route path="/*" element={<AdminDashboard />} />
               </>

@@ -436,10 +436,11 @@ export async function resetStudentLoginByGuru(params: {
   taskId: string;
   studentId: string;
   existingSubmission?: any | null;
+  actorLabel?: 'Guru' | 'Admin';
 }): Promise<{ data: any | null; answeredCount: number; error: any | null }> {
   if (!supabase) return { data: null, answeredCount: 0, error: new Error('Supabase belum siap') };
 
-  const { taskId, studentId, existingSubmission } = params;
+  const { taskId, studentId, existingSubmission, actorLabel = 'Guru' } = params;
   const nowIso = new Date().toISOString();
 
   try {
@@ -471,24 +472,33 @@ export async function resetStudentLoginByGuru(params: {
   const answeredCount = countAnsweredQuestions(preservedAnswers);
   const nextResetCount = Number(sub?.login_reset_count || 0) + 1;
 
-  const feedbackMsg = `Reset Login ke-${nextResetCount} oleh Guru (${new Date().toLocaleTimeString('id-ID', {
+  const feedbackMsg = `Reset Login ke-${nextResetCount} oleh ${actorLabel} (${new Date().toLocaleTimeString('id-ID', {
     hour: '2-digit',
     minute: '2-digit'
   })}). ${answeredCount} jawaban tersimpan aman. Toleransi pelanggaran dipulihkan.`;
 
   if (sub?.id) {
-    const updatePayload: Record<string, any> = {
-      answers: preservedAnswers, // Jawaban yang sudah dikerjakan TIDAK hilang
-      status: 'in_progress',     // Buka kembali sesi pengerjaan agar siswa bisa lanjut
-      session_token: null,       // Lepas kunci sesi/perangkat
-      is_locked: false,
-      violation_count: 0,        // Reset hitungan pelanggaran setelah reset oleh guru
-      login_reset_count: nextResetCount,
-      login_reset_at: nowIso,
-      last_active_at: nowIso,
-      updated_at: nowIso,
-      feedback: feedbackMsg
-    };
+    const isAlreadyFinished =
+      sub.status === 'graded' || sub.status === 'submitted' || sub.status === 'completed';
+
+    const updatePayload: Record<string, any> = isAlreadyFinished
+      ? {
+          session_token: null,
+          is_locked: false,
+          updated_at: nowIso
+        }
+      : {
+          answers: preservedAnswers, // Jawaban yang sudah dikerjakan TIDAK hilang
+          status: 'in_progress',     // Buka kembali sesi pengerjaan agar siswa bisa lanjut
+          session_token: null,       // Lepas kunci sesi/perangkat
+          is_locked: false,
+          violation_count: 0,        // Reset hitungan pelanggaran setelah reset
+          login_reset_count: nextResetCount,
+          login_reset_at: nowIso,
+          last_active_at: nowIso,
+          updated_at: nowIso,
+          feedback: feedbackMsg
+        };
 
     const { data, error } = await supabase
       .from('task_submissions')
@@ -499,6 +509,10 @@ export async function resetStudentLoginByGuru(params: {
 
     if (!error) {
       return { data, answeredCount, error: null };
+    }
+
+    if (isAlreadyFinished) {
+      return { data: sub, answeredCount, error };
     }
 
     // Fallback update
@@ -529,7 +543,7 @@ export async function resetStudentLoginByGuru(params: {
       started_at: nowIso,
       last_active_at: nowIso,
       updated_at: nowIso,
-      feedback: 'Sesi login ujian telah direset oleh Guru. Siswa dapat langsung masuk mengerjakan.'
+      feedback: `Sesi login ujian telah direset oleh ${actorLabel}. Siswa dapat langsung masuk mengerjakan.`
     };
 
     const { data, error } = await supabase
@@ -550,7 +564,7 @@ export async function resetStudentLoginByGuru(params: {
         answers: {},
         score: null,
         status: 'in_progress',
-        feedback: 'Sesi login ujian telah direset oleh Guru.'
+        feedback: `Sesi login ujian telah direset oleh ${actorLabel}.`
       }])
       .select('id, status')
       .maybeSingle();
@@ -558,3 +572,86 @@ export async function resetStudentLoginByGuru(params: {
     return { data: fbData, answeredCount: 0, error: fbErr };
   }
 }
+
+/**
+ * Allows Admin to unlock a student's account and reset any locked in-progress exam submissions
+ * across all teachers while preserving 100% of saved answers and never reopening completed exams.
+ */
+export async function resetLockedStudentByAdmin(params: {
+  studentId: string;
+  taskId?: string | null;
+  existingSubmission?: any | null;
+}): Promise<{ answeredCount: number; resetTasksCount: number; error: any | null }> {
+  if (!supabase) return { answeredCount: 0, resetTasksCount: 0, error: new Error('Supabase belum siap') };
+
+  const { studentId, taskId, existingSubmission } = params;
+
+  if (taskId) {
+    const res = await resetStudentLoginByGuru({
+      taskId,
+      studentId,
+      existingSubmission,
+      actorLabel: 'Admin'
+    });
+    return {
+      answeredCount: res.answeredCount,
+      resetTasksCount: res.error ? 0 : 1,
+      error: res.error
+    };
+  }
+
+  // Unlock user account first
+  const { error: userErr } = await supabase
+    .from('users')
+    .update({
+      status: 'active',
+      active_session_token: null,
+      is_exam_locked: false,
+      exam_locked_reason: null,
+      exam_locked_at: null
+    })
+    .eq('id', studentId);
+
+  if (userErr) {
+    return { answeredCount: 0, resetTasksCount: 0, error: userErr };
+  }
+
+  // Find all in-progress or locked submissions for this student
+  const { data: studentSubs, error: subFetchErr } = await supabase
+    .from('task_submissions')
+    .select('*')
+    .eq('student_id', studentId);
+
+  if (subFetchErr) {
+    return { answeredCount: 0, resetTasksCount: 0, error: subFetchErr };
+  }
+
+  const targetSubs = (studentSubs || []).filter((s: any) => {
+    const isCompleted = s.status === 'graded' || s.status === 'submitted' || s.status === 'completed';
+    if (isCompleted) return Boolean(s.is_locked);
+    return Boolean(s.is_locked || Number(s.violation_count || 0) >= 3 || s.status === 'in_progress');
+  });
+
+  let totalAnswered = 0;
+  let resetTasksCount = 0;
+
+  for (const sub of targetSubs) {
+    const res = await resetStudentLoginByGuru({
+      taskId: sub.task_id,
+      studentId,
+      existingSubmission: sub,
+      actorLabel: 'Admin'
+    });
+    if (!res.error) {
+      totalAnswered += res.answeredCount;
+      resetTasksCount += 1;
+    }
+  }
+
+  return {
+    answeredCount: totalAnswered,
+    resetTasksCount,
+    error: null
+  };
+}
+
