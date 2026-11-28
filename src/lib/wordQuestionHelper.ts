@@ -891,6 +891,7 @@ export async function downloadPublishedTaskAsWord(
     if (q.type === 'pg' && Array.isArray(q.options) && q.options.length > 0) {
       q.options.forEach((opt: string, oIdx: number) => {
         const letter = String.fromCharCode(65 + oIdx);
+        const cleanOptText = String(opt || '').replace(/^[A-Ea-e][.)]\s*/, '').trim();
         docChildren.push(
           new Paragraph({
             indent: { left: 400 },
@@ -903,7 +904,7 @@ export async function downloadPublishedTaskAsWord(
                 font: 'Calibri'
               }),
               new TextRun({
-                text: String(opt || ''),
+                text: cleanOptText,
                 size: 20,
                 font: 'Calibri'
               })
@@ -1064,5 +1065,575 @@ export async function downloadPublishedTaskAsWord(
   const cleanTitle = (title || 'Soal').replace(/[^a-zA-Z0-9_-]/g, '_');
   const cleanClass = (targetClass || 'Kelas').replace(/[^a-zA-Z0-9_-]/g, '_');
   saveAs(blob, `[Soal]_${cleanTitle}_${cleanClass}.docx`);
+}
+
+export interface ModulLatihanSoalWordOptions {
+  questions: any[];
+  subject: string;
+  materiTitle: string;
+  grade?: string;
+  tahunPelajaran?: string;
+  semester?: string;
+  teacherName?: string;
+  teacherNip?: string;
+  schoolName?: string;
+  npsn?: string;
+  schoolAddress?: string;
+  headmasterName?: string;
+  headmasterNip?: string;
+  tujuanPembelajaran?: string[];
+  type?: 'pg' | 'essay' | 'campuran';
+  includeAnswerKey?: boolean;
+  filename?: string;
+  documentTitle?: string;
+}
+
+export async function downloadModulLatihanSoalAsWord(options: ModulLatihanSoalWordOptions) {
+  const questions = Array.isArray(options.questions) ? options.questions : [];
+  if (questions.length === 0) {
+    throw new Error('Belum ada butir latihan soal untuk diunduh.');
+  }
+
+  const documentTitle = options.documentTitle || 'LATIHAN SOAL EVALUASI MODUL AJAR';
+
+  const subject = options.subject || 'Mata Pelajaran';
+  const materiTitle = options.materiTitle || 'Evaluasi Pembelajaran';
+  const grade = options.grade || 'Fase E (Kelas X)';
+  const tahunPelajaran = options.tahunPelajaran || '2026/2027';
+  const semester = options.semester || 'Ganjil';
+  const teacherName = options.teacherName || 'Guru Mata Pelajaran';
+  const teacherNip = options.teacherNip || '-';
+  const schoolName = (options.schoolName || 'SMAN 21 GARUT').toUpperCase();
+  const npsn = options.npsn || '20209194';
+  const schoolAddress =
+    options.schoolAddress || 'Jl. Raya Talegong No. 21, Kec. Talegong, Kab. Garut, Jawa Barat 44167';
+  const includeAnswerKey = options.includeAnswerKey !== false;
+
+  const hasPg = questions.some((q) => (q.type || 'pg') === 'pg');
+  const hasEssay = questions.some((q) => q.type === 'essay');
+  const typeText =
+    options.type === 'pg' || (hasPg && !hasEssay)
+      ? 'Pilihan Ganda (PG)'
+      : options.type === 'essay' || (hasEssay && !hasPg)
+      ? 'Esai / Uraian'
+      : 'Campuran (Pilihan Ganda & Esai)';
+
+  const tableBorder = {
+    top: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    bottom: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    left: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+    right: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' }
+  };
+
+  const createCell = (text: string, isBold = false, widthPct = 50, bgColor?: string) =>
+    new TableCell({
+      width: { size: widthPct, type: WidthType.PERCENTAGE },
+      shading: bgColor ? { fill: bgColor } : undefined,
+      children: [
+        new Paragraph({
+          children: [
+            new TextRun({
+              text,
+              bold: isBold,
+              size: 20,
+              font: 'Calibri'
+            })
+          ],
+          spacing: { before: 50, after: 50 }
+        })
+      ],
+      borders: tableBorder
+    });
+
+  const docChildren: any[] = [
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      children: [
+        new TextRun({
+          text: 'PEMERINTAH DAERAH PROVINSI JAWA BARAT',
+          bold: true,
+          size: 22,
+          font: 'Calibri'
+        })
+      ]
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      children: [
+        new TextRun({
+          text: 'DINAS PENDIDIKAN • CABANG DINAS PENDIDIKAN WILAYAH XI',
+          bold: true,
+          size: 21,
+          font: 'Calibri'
+        })
+      ]
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      children: [
+        new TextRun({
+          text: schoolName,
+          bold: true,
+          size: 26,
+          color: '1E3A8A',
+          font: 'Calibri'
+        })
+      ]
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 180 },
+      border: {
+        bottom: { color: '1E3A8A', space: 6, style: BorderStyle.DOUBLE, size: 18 }
+      },
+      children: [
+        new TextRun({
+          text: `Alamat: ${schoolAddress} • NPSN: ${npsn}`,
+          italics: true,
+          size: 18,
+          color: '475569',
+          font: 'Calibri'
+        })
+      ]
+    }),
+
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 120, after: 40 },
+      children: [
+        new TextRun({
+          text: documentTitle,
+          bold: true,
+          size: 24,
+          font: 'Calibri'
+        })
+      ]
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 180 },
+      children: [
+        new TextRun({
+          text: `${subject.toUpperCase()} — ${materiTitle.toUpperCase()}`,
+          bold: true,
+          size: 21,
+          color: '1E3A8A',
+          font: 'Calibri'
+        })
+      ]
+    }),
+
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            createCell('Mata Pelajaran', true, 22, 'F1F5F9'),
+            createCell(subject, false, 28),
+            createCell('Fase / Kelas', true, 22, 'F1F5F9'),
+            createCell(grade, false, 28)
+          ]
+        }),
+        new TableRow({
+          children: [
+            createCell('Tahun / Semester', true, 22, 'F1F5F9'),
+            createCell(`${tahunPelajaran} • ${semester}`, false, 28),
+            createCell('Bentuk Soal', true, 22, 'F1F5F9'),
+            createCell(typeText, false, 28)
+          ]
+        }),
+        new TableRow({
+          children: [
+            createCell('Jumlah Soal', true, 22, 'F1F5F9'),
+            createCell(`${questions.length} Butir Soal`, false, 28),
+            createCell('Guru Pengampu', true, 22, 'F1F5F9'),
+            createCell(`${teacherName}${teacherNip && teacherNip !== '-' ? ` (${teacherNip})` : ''}`, false, 28)
+          ]
+        })
+      ]
+    }),
+    new Paragraph({ spacing: { after: 120 } }),
+
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [
+        new TableRow({
+          children: [
+            createCell('Nama Peserta Didik : ...........................................................', false, 55, 'F8FAFC'),
+            createCell('Kelas / No. Absen : .........................', false, 45, 'F8FAFC')
+          ]
+        })
+      ]
+    }),
+    new Paragraph({ spacing: { after: 120 } })
+  ];
+
+  if (Array.isArray(options.tujuanPembelajaran) && options.tujuanPembelajaran.length > 0) {
+    docChildren.push(
+      new Paragraph({
+        spacing: { before: 60, after: 40 },
+        children: [
+          new TextRun({
+            text: 'TUJUAN PEMBELAJARAN ACUAN:',
+            bold: true,
+            size: 20,
+            color: '1E3A8A',
+            font: 'Calibri'
+          })
+        ]
+      })
+    );
+    options.tujuanPembelajaran.slice(0, 5).forEach((tp, idx) => {
+      docChildren.push(
+        new Paragraph({
+          indent: { left: 260 },
+          spacing: { after: 30 },
+          children: [
+            new TextRun({
+              text: `${idx + 1}. ${String(tp || '').replace(/^\d+[.)]\s*/, '')}`,
+              size: 19,
+              color: '334155',
+              font: 'Calibri'
+            })
+          ]
+        })
+      );
+    });
+    docChildren.push(new Paragraph({ spacing: { after: 80 } }));
+  }
+
+  docChildren.push(
+    new Paragraph({
+      spacing: { before: 80, after: 40 },
+      children: [
+        new TextRun({
+          text: 'PETUNJUK PENGERJAAN:',
+          bold: true,
+          size: 20,
+          color: '1E3A8A',
+          font: 'Calibri'
+        })
+      ]
+    }),
+    new Paragraph({
+      spacing: { after: 30 },
+      children: [
+        new TextRun({
+          text: '1. Bacalah setiap pertanyaan dengan saksama sebelum memilih atau menuliskan jawaban.',
+          size: 20,
+          font: 'Calibri'
+        })
+      ]
+    }),
+    new Paragraph({
+      spacing: { after: 140 },
+      children: [
+        new TextRun({
+          text: hasPg && !hasEssay
+            ? '2. Pilihlah satu jawaban yang paling tepat (A, B, C, D, atau E) dengan memberi tanda silang (X).'
+            : hasEssay && !hasPg
+            ? '2. Jawablah setiap pertanyaan uraian secara jelas, terstruktur, dan lengkap.'
+            : '2. Untuk soal Pilihan Ganda pilih salah satu huruf (A–E) yang paling tepat, dan jawablah soal Esai secara jelas.',
+          size: 20,
+          font: 'Calibri'
+        })
+      ]
+    }),
+
+    new Paragraph({
+      heading: HeadingLevel.HEADING_2,
+      spacing: { before: 100, after: 100 },
+      border: {
+        bottom: { color: '94A3B8', space: 4, style: BorderStyle.SINGLE, size: 6 }
+      },
+      children: [
+        new TextRun({
+          text: 'DAFTAR BUTIR LATIHAN SOAL',
+          bold: true,
+          size: 22,
+          color: '1E3A8A',
+          font: 'Calibri'
+        })
+      ]
+    })
+  );
+
+  questions.forEach((q, idx) => {
+    const isPg = (q.type || (Array.isArray(q.options) && q.options.length > 0 ? 'pg' : 'essay')) === 'pg';
+    const diffLabel =
+      q.difficulty === 'mudah' ? 'Mudah' : q.difficulty === 'sukar' ? 'Sukar' : q.difficulty === 'sedang' ? 'Sedang' : '';
+    const ptsLabel = Number(q.points) > 0 ? `${Number(q.points)} Poin` : '';
+    const metaSuffix = [diffLabel, ptsLabel].filter(Boolean).join(' • ');
+
+    docChildren.push(
+      new Paragraph({
+        spacing: { before: 120, after: 60 },
+        children: [
+          new TextRun({
+            text: `${idx + 1}. `,
+            bold: true,
+            size: 22,
+            font: 'Calibri'
+          }),
+          ...(metaSuffix
+            ? [
+                new TextRun({
+                  text: `[${metaSuffix}] `,
+                  bold: true,
+                  size: 18,
+                  color: '475569',
+                  font: 'Calibri'
+                })
+              ]
+            : []),
+          new TextRun({
+            text: q.question || '',
+            size: 22,
+            font: 'Calibri'
+          })
+        ]
+      })
+    );
+
+    if (isPg && Array.isArray(q.options) && q.options.length > 0) {
+      q.options.forEach((opt: string, oIdx: number) => {
+        const letter = String.fromCharCode(65 + oIdx);
+        const cleanOptText = String(opt || '').replace(/^[A-Ea-e][.)]\s*/, '').trim();
+        docChildren.push(
+          new Paragraph({
+            indent: { left: 400 },
+            spacing: { after: 35 },
+            children: [
+              new TextRun({
+                text: `${letter}. `,
+                bold: true,
+                size: 20,
+                font: 'Calibri'
+              }),
+              new TextRun({
+                text: cleanOptText,
+                size: 20,
+                font: 'Calibri'
+              })
+            ]
+          })
+        );
+      });
+    } else {
+      docChildren.push(
+        new Paragraph({
+          indent: { left: 400 },
+          spacing: { before: 50, after: 30 },
+          children: [
+            new TextRun({
+              text: 'Jawaban Uraian:',
+              italics: true,
+              size: 18,
+              color: '64748B',
+              font: 'Calibri'
+            })
+          ]
+        }),
+        ...Array.from({ length: 3 }).map(
+          () =>
+            new Paragraph({
+              indent: { left: 400 },
+              spacing: { after: 30 },
+              children: [
+                new TextRun({
+                  text: '_________________________________________________________________________________',
+                  color: 'CBD5E1',
+                  size: 18
+                })
+              ]
+            })
+        )
+      );
+    }
+  });
+
+  if (includeAnswerKey) {
+    docChildren.push(
+      new Paragraph({
+        spacing: { before: 360, after: 80 },
+        border: {
+          top: { color: '1E3A8A', space: 6, style: BorderStyle.DASHED, size: 8 }
+        },
+        alignment: AlignmentType.CENTER,
+        children: [
+          new TextRun({
+            text: '--- LAMPIRAN PEGANGAN GURU: KUNCI JAWABAN & PEMBAHASAN ---',
+            bold: true,
+            size: 22,
+            color: '1E3A8A',
+            font: 'Calibri'
+          })
+        ]
+      }),
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { after: 160 },
+        children: [
+          new TextRun({
+            text: `${subject} • ${materiTitle} (${grade})`,
+            italics: true,
+            size: 18,
+            color: '475569',
+            font: 'Calibri'
+          })
+        ]
+      })
+    );
+
+    questions.forEach((q, idx) => {
+      const isPg = (q.type || (Array.isArray(q.options) && q.options.length > 0 ? 'pg' : 'essay')) === 'pg';
+      const key = isPg ? q.answer || '-' : q.answerKey || q.answer || '-';
+      docChildren.push(
+        new Paragraph({
+          spacing: { before: 80, after: 30 },
+          children: [
+            new TextRun({
+              text: `No. ${idx + 1} (${isPg ? 'Pilihan Ganda' : 'Esai'}): `,
+              bold: true,
+              size: 20,
+              font: 'Calibri'
+            }),
+            new TextRun({
+              text: `Kunci: ${key}`,
+              bold: true,
+              color: '047857',
+              size: 20,
+              font: 'Calibri'
+            })
+          ]
+        })
+      );
+
+      if (q.explanation) {
+        docChildren.push(
+          new Paragraph({
+            indent: { left: 360 },
+            spacing: { after: 50 },
+            children: [
+              new TextRun({
+                text: `Pembahasan: ${q.explanation}`,
+                italics: true,
+                size: 18,
+                color: '334155',
+                font: 'Calibri'
+              })
+            ]
+          })
+        );
+      }
+    });
+  }
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            margin: {
+              top: 1000,
+              right: 1000,
+              bottom: 1000,
+              left: 1000
+            }
+          }
+        },
+        children: docChildren
+      }
+    ]
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const cleanSubject = subject.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanMateri = materiTitle.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+  const finalName = options.filename || `Latihan_Soal_${cleanSubject}_${cleanMateri}.docx`;
+  saveAs(blob, finalName);
+}
+
+export function extractExercisesFromBahanAjar(content: any): any[] {
+  if (!content || typeof content !== 'object') return [];
+
+  const collected: any[] = [];
+  const seenQuestions = new Set<string>();
+
+  const pushNormalized = (raw: any, idx: number, defaultDifficulty = 'sedang') => {
+    if (!raw || typeof raw !== 'object') return;
+    const questionText = String(raw.pertanyaan || raw.question || raw.tantanganSoal || '').trim();
+    if (!questionText) return;
+    const dedupKey = questionText.toLowerCase();
+    if (seenQuestions.has(dedupKey)) return;
+    seenQuestions.add(dedupKey);
+
+    const rawOptions = Array.isArray(raw.opsi)
+      ? raw.opsi
+      : Array.isArray(raw.options)
+      ? raw.options
+      : Array.isArray(raw.opsiJawaban)
+      ? raw.opsiJawaban
+      : [];
+
+    const cleanOptions = rawOptions
+      .map((opt: any) => String(opt || '').replace(/^[A-Ea-e][.)]\s*/, '').trim())
+      .filter(Boolean);
+
+    const rawType = String(raw.tipe || raw.type || '').toLowerCase();
+    const inferredType: 'pg' | 'essay' =
+      rawType === 'essay' || rawType === 'uraian'
+        ? 'essay'
+        : rawType === 'pg' || cleanOptions.length > 0
+        ? 'pg'
+        : 'essay';
+
+    const answerRaw = String(raw.kunci ?? raw.answer ?? raw.answerKey ?? raw.kunciJawaban ?? '').trim();
+    const explanation = String(raw.pembahasan ?? raw.explanation ?? raw.penjelasan ?? '').trim();
+
+    collected.push({
+      id: raw.id || `ba-q-${collected.length + 1}-${idx}`,
+      type: inferredType,
+      question: questionText,
+      options: inferredType === 'pg' ? cleanOptions : undefined,
+      answer: inferredType === 'pg' ? answerRaw || 'A' : undefined,
+      answerKey: inferredType === 'essay' ? answerRaw || '-' : undefined,
+      explanation,
+      points: Number(raw.points || raw.poin) || (inferredType === 'essay' ? 20 : 10),
+      difficulty: raw.difficulty || defaultDifficulty
+    });
+  };
+
+  if (Array.isArray(content.latihanSoalTambahan)) {
+    content.latihanSoalTambahan.forEach((item: any, idx: number) => pushNormalized(item, idx));
+  }
+  if (Array.isArray(content.modulDigital?.latihanSoal)) {
+    content.modulDigital.latihanSoal.forEach((item: any, idx: number) => pushNormalized(item, idx));
+  }
+  if (Array.isArray(content.interactiveQuestions)) {
+    content.interactiveQuestions.forEach((item: any, idx: number) => pushNormalized(item, idx));
+  }
+  if (Array.isArray(content.gamifikasi?.kuisInteraktif)) {
+    content.gamifikasi.kuisInteraktif.forEach((item: any, idx: number) => pushNormalized(item, idx));
+  }
+  if (collected.length === 0 && Array.isArray(content.gamifikasi?.tantanganBerlevel)) {
+    content.gamifikasi.tantanganBerlevel.forEach((item: any, idx: number) => pushNormalized(item, idx));
+  }
+
+  return collected;
+}
+
+export async function downloadBahanAjarLatihanSoalAsWord(
+  options: Omit<ModulLatihanSoalWordOptions, 'documentTitle'>
+) {
+  const cleanSubject = (options.subject || 'Mapel').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanMateri = (options.materiTitle || 'Bahan_Ajar')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 48);
+  return downloadModulLatihanSoalAsWord({
+    ...options,
+    documentTitle: 'LATIHAN SOAL EVALUASI BAHAN AJAR',
+    filename: options.filename || `Latihan_Soal_Bahan_Ajar_${cleanSubject}_${cleanMateri}.docx`
+  });
 }
 

@@ -32,7 +32,8 @@ import {
   Check,
   AlertTriangle,
   RotateCcw,
-  Eye
+  Eye,
+  FileDown
 } from 'lucide-react';
 import {
   BAHAN_AJAR_FORMATS,
@@ -41,6 +42,10 @@ import {
 } from '../../types/bahanAjar';
 import MediaViewer from '../MediaViewer';
 import InteractiveBahanAjar from '../InteractiveBahanAjar';
+import {
+  downloadBahanAjarLatihanSoalAsWord,
+  extractExercisesFromBahanAjar
+} from '../../lib/wordQuestionHelper';
 
 interface BahanAjarViewerProps {
   content: any;
@@ -49,6 +54,7 @@ interface BahanAjarViewerProps {
   isTeacherView?: boolean;
   isFullscreen?: boolean;
   onVideoUrlChange?: (url: string) => void;
+  onDownloadLatihanWord?: () => void;
 }
 
 const FORMAT_ICON_MAP: Record<BahanAjarFormatId, React.ComponentType<{ className?: string }>> = {
@@ -70,8 +76,25 @@ export default function BahanAjarViewer({
   subject = '',
   isTeacherView = false,
   isFullscreen = false,
-  onVideoUrlChange
+  onVideoUrlChange,
+  onDownloadLatihanWord
 }: BahanAjarViewerProps) {
+  const handleQuickDownloadWord = async () => {
+    if (onDownloadLatihanWord) {
+      onDownloadLatihanWord();
+      return;
+    }
+    const questions = extractExercisesFromBahanAjar(content);
+    if (questions.length === 0) return;
+    await downloadBahanAjarLatihanSoalAsWord({
+      questions,
+      subject: content?.mataPelajaran || subject || 'Mata Pelajaran',
+      materiTitle: content?.topik || title || 'Bahan Ajar',
+      grade: content?.jenjangKelas || 'SMA',
+      tujuanPembelajaran: Array.isArray(content?.tujuanPembelajaran) ? content.tujuanPembelajaran : [],
+      includeAnswerKey: true
+    });
+  };
   // Determine if this is v2 multi-format content
   const isV2 = Boolean(
     content &&
@@ -186,9 +209,20 @@ export default function BahanAjarViewer({
 
         {Array.isArray(content.interactiveQuestions) && content.interactiveQuestions.length > 0 && (
           <div className="space-y-4">
-            <h4 className="font-bold text-slate-900 border-b border-slate-200 pb-2 text-sm flex items-center gap-1.5">
-              <HelpCircle className="w-4 h-4 text-blue-600" /> Kuis Pemantik
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+              <h4 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                <HelpCircle className="w-4 h-4 text-blue-600" /> Kuis Pemantik
+              </h4>
+              {isTeacherView && (
+                <button
+                  type="button"
+                  onClick={handleQuickDownloadWord}
+                  className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" /> Download Soal Word (.docx)
+                </button>
+              )}
+            </div>
             {content.interactiveQuestions.map((q: any, idx: number) => {
               const answered = legacyQuizAnswers[idx];
               const isCorrect = answered && (answered === q.answer || answered === q.answer?.[0]);
@@ -373,7 +407,11 @@ export default function BahanAjarViewer({
 
       {/* 6. MODUL DIGITAL */}
       {shouldShow('modul_digital') && v2.modulDigital && (
-        <ModulDigitalRenderer data={v2.modulDigital} />
+        <ModulDigitalRenderer
+          data={v2.modulDigital}
+          isTeacherView={isTeacherView}
+          onDownloadLatihanWord={handleQuickDownloadWord}
+        />
       )}
 
       {/* 7. SIMULASI & PRAKTIK INTERAKTIF */}
@@ -408,7 +446,11 @@ export default function BahanAjarViewer({
 
       {/* LATIHAN SOAL MANDIRI TAMBAHAN (Bila dipilih guru di luar Modul Digital) */}
       {Array.isArray(v2.latihanSoalTambahan) && v2.latihanSoalTambahan.length > 0 && (
-        <LatihanSoalMandiriSection exercises={v2.latihanSoalTambahan} />
+        <LatihanSoalMandiriSection
+          exercises={v2.latihanSoalTambahan}
+          isTeacherView={isTeacherView}
+          onDownloadLatihanWord={handleQuickDownloadWord}
+        />
       )}
 
       {/* CREATIVE ASSISTANT ADDITIONS */}
@@ -1392,7 +1434,15 @@ function InfografisRenderer({ data }: { data: any }) {
 /* ============================================================================
  * 6. MODUL DIGITAL RENDERER
  * ============================================================================ */
-function ModulDigitalRenderer({ data }: { data: any }) {
+function ModulDigitalRenderer({
+  data,
+  isTeacherView,
+  onDownloadLatihanWord
+}: {
+  data: any;
+  isTeacherView?: boolean;
+  onDownloadLatihanWord?: () => void;
+}) {
   const [activeBabIdx, setActiveBabIdx] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [showEssayKey, setShowEssayKey] = useState<Record<number, boolean>>({});
@@ -1513,11 +1563,22 @@ function ModulDigitalRenderer({ data }: { data: any }) {
                     <h4 className="text-sm font-bold text-slate-900">
                       Latihan Soal Mandiri ({exercises.length} Soal)
                     </h4>
-                    {pgExercises.length > 0 && (
-                      <span className="text-xs font-semibold text-blue-700 tabular-nums">
-                        Skor Sementara: {correctPgCount} / {pgExercises.length} Benar
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pgExercises.length > 0 && (
+                        <span className="text-xs font-semibold text-blue-700 tabular-nums">
+                          Skor Sementara: {correctPgCount} / {pgExercises.length} Benar
+                        </span>
+                      )}
+                      {isTeacherView && onDownloadLatihanWord && (
+                        <button
+                          type="button"
+                          onClick={onDownloadLatihanWord}
+                          className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <FileDown className="w-3.5 h-3.5" /> Download Word (.docx)
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {exercises.map((ex: any, eIdx: number) => {
                     const ans = answers[eIdx];
@@ -2177,7 +2238,15 @@ function CustomFormatRenderer({ data }: { data: any }) {
 /* ============================================================================
  * 11. LATIHAN SOAL MANDIRI TAMBAHAN (BILA DIPILIH GURU DI LUAR MODUL DIGITAL)
  * ============================================================================ */
-function LatihanSoalMandiriSection({ exercises }: { exercises: any[] }) {
+function LatihanSoalMandiriSection({
+  exercises,
+  isTeacherView,
+  onDownloadLatihanWord
+}: {
+  exercises: any[];
+  isTeacherView?: boolean;
+  onDownloadLatihanWord?: () => void;
+}) {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [showEssayKey, setShowEssayKey] = useState<Record<number, boolean>>({});
 
@@ -2197,7 +2266,7 @@ function LatihanSoalMandiriSection({ exercises }: { exercises: any[] }) {
           <HelpCircle className="w-4 h-4 text-emerald-400" />
           <span className="text-sm font-bold">Latihan Soal Mandiri ({exercises.length} Soal)</span>
         </div>
-        <div className="flex items-center gap-3 text-xs tabular-nums">
+        <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
           {pgExercises.length > 0 && (
             <span className="text-emerald-300 font-semibold">
               Skor Pilihan Ganda: {correctPgCount} / {pgExercises.length} Benar
@@ -2210,6 +2279,15 @@ function LatihanSoalMandiriSection({ exercises }: { exercises: any[] }) {
               className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1"
             >
               <RotateCcw className="w-3 h-3" /> Ulangi
+            </button>
+          )}
+          {isTeacherView && onDownloadLatihanWord && (
+            <button
+              type="button"
+              onClick={onDownloadLatihanWord}
+              className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" /> Download Word (.docx)
             </button>
           )}
         </div>

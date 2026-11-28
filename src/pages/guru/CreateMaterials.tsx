@@ -37,15 +37,21 @@ import {
   Clock,
   HelpCircle,
   Play,
-  ChevronDown
+  ChevronDown,
+  FileDown
 } from 'lucide-react';
 import {
   analyzeModulAjarApi,
   generateMaterialApi,
+  generateQuestionsApi,
   searchYoutubeVideosApi,
   YoutubeSearchItem,
   formatAiErrorMessage
 } from '../../lib/aiService';
+import {
+  downloadBahanAjarLatihanSoalAsWord,
+  extractExercisesFromBahanAjar
+} from '../../lib/wordQuestionHelper';
 import { resolveRelevantYoutubeVideo } from '../../lib/youtubeLibrary';
 import { extractMateriTitleFromModule } from './CreateModulAjar';
 import BahanAjarViewer from '../../components/bahan-ajar/BahanAjarViewer';
@@ -149,6 +155,41 @@ export default function CreateMaterials() {
   const [showStudioClassPicker, setShowStudioClassPicker] = useState<boolean>(false);
   const [editExtraClassIds, setEditExtraClassIds] = useState<string[]>([]);
 
+  // Word Question Export state
+  const [schoolSettings, setSchoolSettings] = useState({
+    nama_sekolah: 'SMAN 21 Garut',
+    npsn: '20209194',
+    alamat_sekolah: 'Jl. Raya Talegong No. 21, Kec. Talegong, Kab. Garut, Jawa Barat 44167',
+    tahun_pelajaran: '2026/2027',
+    semester: 'Ganjil'
+  });
+  const [showSoalWordModal, setShowSoalWordModal] = useState(false);
+  const [soalWordTarget, setSoalWordTarget] = useState<{
+    materialId?: string | null;
+    subject: string;
+    topic: string;
+    grade: string;
+    classLabel?: string;
+    content: any;
+  } | null>(null);
+  const [soalWordConfig, setSoalWordConfig] = useState<{
+    type: 'pg' | 'campuran' | 'essay';
+    count: number;
+    optionCount: 5 | 4;
+    includeAnswerKey: boolean;
+    focusNote: string;
+  }>({
+    type: 'pg',
+    count: 10,
+    optionCount: 5,
+    includeAnswerKey: true,
+    focusNote: ''
+  });
+  const [generatingSoalWord, setGeneratingSoalWord] = useState(false);
+  const [soalWordError, setSoalWordError] = useState<string | null>(null);
+  const [soalWordSuccess, setSoalWordSuccess] = useState<string | null>(null);
+  const [showSoalWordPreview, setShowSoalWordPreview] = useState(false);
+
   const [form, setForm] = useState({
     subject: '',
     grade: '',
@@ -162,7 +203,27 @@ export default function CreateMaterials() {
     fetchTeacherSubjects();
     fetchSavedMaterials();
     fetchSavedModules();
+    fetchSchoolSettings();
   }, [user]);
+
+  async function fetchSchoolSettings() {
+    try {
+      const { data } = await supabase.from('app_settings').select('*').limit(1).single();
+      if (data) {
+        setSchoolSettings({
+          nama_sekolah: data.nama_sekolah || 'SMAN 21 Garut',
+          npsn: data.npsn || '20209194',
+          alamat_sekolah:
+            data.alamat_sekolah ||
+            'Jl. Raya Talegong No. 21, Kec. Talegong, Kab. Garut, Jawa Barat 44167',
+          tahun_pelajaran: data.tahun_pelajaran || '2026/2027',
+          semester: data.semester || 'Ganjil'
+        });
+      }
+    } catch {
+      // fallback default settings
+    }
+  }
 
   async function fetchClasses() {
     const { data } = await supabase.from('classes').select('id, name').order('name');
@@ -515,6 +576,167 @@ export default function CreateMaterials() {
     setSelectedClassIds(prev =>
       prev.includes(classId) ? prev.filter(id => id !== classId) : [...prev, classId]
     );
+  };
+
+  const openBahanAjarSoalWordModal = (target: {
+    materialId?: string | null;
+    subject: string;
+    topic: string;
+    grade: string;
+    classLabel?: string;
+    content: any;
+  }) => {
+    setSoalWordTarget(target);
+    setSoalWordError(null);
+    setSoalWordSuccess(null);
+    setShowSoalWordPreview(false);
+    setShowSoalWordModal(true);
+  };
+
+  const handleDownloadExistingBahanAjarSoalWord = async (
+    target: {
+      subject: string;
+      topic: string;
+      grade: string;
+      classLabel?: string;
+      content: any;
+    },
+    includeAnswerKey: boolean = true
+  ) => {
+    const questions = extractExercisesFromBahanAjar(target.content);
+    if (questions.length === 0) {
+      setSoalWordError('Belum ada butir latihan soal di bahan ajar ini. Klik tombol "Buat Soal & Download Word" di bawah.');
+      return;
+    }
+
+    await downloadBahanAjarLatihanSoalAsWord({
+      questions,
+      subject: target.subject || target.content?.mataPelajaran || 'Mata Pelajaran',
+      materiTitle: target.topic || target.content?.topik || 'Bahan Ajar',
+      grade: target.classLabel
+        ? `Kelas ${target.classLabel} (${target.grade || 'SMA'})`
+        : target.grade || target.content?.jenjangKelas || 'SMA',
+      tahunPelajaran: schoolSettings.tahun_pelajaran,
+      semester: schoolSettings.semester,
+      teacherName: user?.name || 'Guru Mata Pelajaran',
+      teacherNip: user?.username || '-',
+      schoolName: schoolSettings.nama_sekolah,
+      npsn: schoolSettings.npsn,
+      schoolAddress: schoolSettings.alamat_sekolah,
+      tujuanPembelajaran: Array.isArray(target.content?.tujuanPembelajaran)
+        ? target.content.tujuanPembelajaran
+        : [],
+      includeAnswerKey
+    });
+    setSoalWordSuccess(`${questions.length} butir latihan soal berhasil diunduh ke format Word (.docx).`);
+  };
+
+  const handleGenerateAndDownloadBahanAjarSoalWord = async () => {
+    if (!soalWordTarget?.content) return;
+    setGeneratingSoalWord(true);
+    setSoalWordError(null);
+    setSoalWordSuccess(null);
+
+    try {
+      const c = soalWordTarget.content;
+      const tps = Array.isArray(c.tujuanPembelajaran) ? c.tujuanPembelajaran.slice(0, 5).join('; ') : '';
+      const subMateri = Array.isArray(c.modulDigital?.bagianMateri)
+        ? c.modulDigital.bagianMateri.map((b: any) => b.judul).filter(Boolean).join('; ')
+        : Array.isArray(c.materials)
+        ? c.materials.map((m: any) => m.title).filter(Boolean).join('; ')
+        : '';
+
+      const topicPrompt = [
+        `Mata Pelajaran: ${soalWordTarget.subject} (${soalWordTarget.grade || 'SMA'})`,
+        `Topik Bahan Ajar: ${soalWordTarget.topic}`,
+        tps ? `Tujuan Pembelajaran: ${tps}` : '',
+        subMateri ? `Cakupan Materi: ${subMateri}` : '',
+        soalWordConfig.focusNote.trim() ? `Fokus Tambahan Guru: ${soalWordConfig.focusNote.trim()}` : ''
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      const rawQuestions = await generateQuestionsApi({
+        topic: topicPrompt,
+        type: soalWordConfig.type,
+        count: Math.max(1, Math.min(30, Number(soalWordConfig.count) || 10)),
+        optionCount: soalWordConfig.optionCount
+      });
+
+      const list = Array.isArray(rawQuestions) ? rawQuestions : [];
+      if (list.length === 0) {
+        throw new Error('AI belum mengembalikan butir soal yang valid. Silakan coba kembali.');
+      }
+
+      const mappedTambahan = list.map((q: any, idx: number) => {
+        const inferredType =
+          q?.type === 'essay' || q?.type === 'pg'
+            ? q.type
+            : Array.isArray(q?.options) && q.options.length > 0
+            ? 'pg'
+            : soalWordConfig.type === 'essay'
+            ? 'essay'
+            : 'pg';
+        const cleanOptions =
+          inferredType === 'pg' && Array.isArray(q?.options)
+            ? q.options.map((o: any) => String(o || '').replace(/^[A-Ea-e][.)]\s*/, '').trim())
+            : undefined;
+        return {
+          id: q?.id || `ba-soal-${Date.now()}-${idx + 1}`,
+          tipe: inferredType,
+          pertanyaan: q?.question || q?.pertanyaan || '',
+          opsi: cleanOptions,
+          kunci: inferredType === 'pg' ? q?.answer || 'A' : q?.answerKey || q?.answer || '-',
+          pembahasan: q?.explanation || q?.pembahasan || '',
+          difficulty: q?.difficulty || 'sedang',
+          points: Number(q?.points) || (inferredType === 'essay' ? 20 : 10)
+        };
+      });
+
+      const updatedContent = {
+        ...c,
+        latihanSoalTambahan: mappedTambahan
+      };
+
+      const updatedTarget = { ...soalWordTarget, content: updatedContent };
+      setSoalWordTarget(updatedTarget);
+
+      if (!soalWordTarget.materialId && result) {
+        setResult(updatedContent);
+      }
+
+      if (soalWordTarget.materialId && user?.id) {
+        try {
+          await supabase
+            .from('teaching_materials')
+            .update({ content_json: updatedContent })
+            .eq('id', soalWordTarget.materialId);
+
+          setSavedMaterials(prev =>
+            prev.map(m =>
+              m.id === soalWordTarget.materialId ? { ...m, content_json: updatedContent } : m
+            )
+          );
+          if (selectedMaterial?.id === soalWordTarget.materialId) {
+            setSelectedMaterial((prev: any) => (prev ? { ...prev, content_json: updatedContent } : prev));
+          }
+          if (fullscreenMaterial?.id === soalWordTarget.materialId) {
+            setFullscreenMaterial((prev: any) => (prev ? { ...prev, content_json: updatedContent } : prev));
+          }
+        } catch (dbErr) {
+          console.warn('Gagal memperbarui latihan soal bahan ajar ke database:', dbErr);
+        }
+      }
+
+      await handleDownloadExistingBahanAjarSoalWord(updatedTarget, soalWordConfig.includeAnswerKey);
+      setSoalWordSuccess(
+        `${mappedTambahan.length} butir latihan soal berhasil dibuat dan diunduh ke format Word (.docx).`
+      );
+    } catch (err: any) {
+      setSoalWordError(formatAiErrorMessage(err));
+    } finally {
+      setGeneratingSoalWord(false);
+    }
   };
 
   const handleSaveMaterial = async () => {
@@ -1822,6 +2044,7 @@ export default function CreateMaterials() {
                     title: `${form.subject} - ${form.topic}`,
                     topic: form.topic,
                     subject_name: form.subject,
+                    grade: form.grade,
                     content_json: result
                   })
                 }
@@ -1829,6 +2052,24 @@ export default function CreateMaterials() {
               >
                 <Maximize2 className="w-3.5 h-3.5" />
                 Layar Penuh
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  openBahanAjarSoalWordModal({
+                    materialId: null,
+                    subject: form.subject || result.mataPelajaran || 'Mata Pelajaran',
+                    topic: form.topic || result.topik || 'Bahan Ajar',
+                    grade: form.grade || result.jenjangKelas || 'SMA',
+                    content: result
+                  })
+                }
+                className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                title="Unduh latihan soal hasil bahan ajar ke format Microsoft Word (.docx)"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                Soal Word (.docx)
               </button>
 
               <div className="relative">
@@ -2037,6 +2278,15 @@ export default function CreateMaterials() {
                 title={form.topic}
                 subject={form.subject}
                 isTeacherView={true}
+                onDownloadLatihanWord={() =>
+                  openBahanAjarSoalWordModal({
+                    materialId: null,
+                    subject: form.subject || result.mataPelajaran || 'Mata Pelajaran',
+                    topic: form.topic || result.topik || 'Bahan Ajar',
+                    grade: form.grade || result.jenjangKelas || 'SMA',
+                    content: result
+                  })
+                }
                 onVideoUrlChange={url => {
                   const pool = [
                     ...(Array.isArray(result?.suggestedVideos) ? result.suggestedVideos : []),
@@ -2281,7 +2531,24 @@ export default function CreateMaterials() {
                           </button>
                         </div>
 
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openBahanAjarSoalWordModal({
+                                materialId: mat.id,
+                                subject: mat.subject_name || 'Mata Pelajaran',
+                                topic: mat.topic || mat.title || 'Bahan Ajar',
+                                grade: mat.grade || 'SMA',
+                                classLabel: mat.class?.name,
+                                content: mat.content_json
+                              })
+                            }
+                            className="px-2.5 py-1.5 bg-teal-50 text-teal-800 hover:bg-teal-100 border border-teal-200 rounded-lg text-xs font-semibold transition flex items-center gap-1"
+                            title="Download Latihan Soal format Word (.docx)"
+                          >
+                            <FileDown className="w-3.5 h-3.5" /> Soal Word
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -2375,6 +2642,23 @@ export default function CreateMaterials() {
                           </button>
                           <button
                             type="button"
+                            onClick={() =>
+                              openBahanAjarSoalWordModal({
+                                materialId: mat.id,
+                                subject: mat.subject_name || 'Mata Pelajaran',
+                                topic: mat.topic || mat.title || 'Bahan Ajar',
+                                grade: mat.grade || 'SMA',
+                                classLabel: mat.class?.name,
+                                content: mat.content_json
+                              })
+                            }
+                            className="px-2.5 py-1.5 bg-teal-50 text-teal-800 hover:bg-teal-100 rounded-lg text-xs font-semibold transition flex items-center gap-1"
+                            title="Download Latihan Soal format Word (.docx)"
+                          >
+                            <FileDown className="w-3.5 h-3.5" /> Soal Word
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
                               setEditExtraClassIds([]);
                               setEditingSavedMaterial(JSON.parse(JSON.stringify(mat)));
@@ -2420,6 +2704,22 @@ export default function CreateMaterials() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() =>
+                    openBahanAjarSoalWordModal({
+                      materialId: selectedMaterial.id,
+                      subject: selectedMaterial.subject_name || 'Mata Pelajaran',
+                      topic: selectedMaterial.topic || selectedMaterial.title || 'Bahan Ajar',
+                      grade: selectedMaterial.grade || 'SMA',
+                      classLabel: selectedMaterial.class?.name,
+                      content: selectedMaterial.content_json
+                    })
+                  }
+                  className="px-3 py-1.5 bg-teal-700 text-white rounded-lg text-xs font-bold hover:bg-teal-800 transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" /> Soal Word (.docx)
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setFullscreenMaterial(selectedMaterial);
                     setSelectedMaterial(null);
@@ -2444,6 +2744,16 @@ export default function CreateMaterials() {
                 title={selectedMaterial.title || selectedMaterial.topic}
                 subject={selectedMaterial.subject_name || ''}
                 isTeacherView={true}
+                onDownloadLatihanWord={() =>
+                  openBahanAjarSoalWordModal({
+                    materialId: selectedMaterial.id,
+                    subject: selectedMaterial.subject_name || 'Mata Pelajaran',
+                    topic: selectedMaterial.topic || selectedMaterial.title || 'Bahan Ajar',
+                    grade: selectedMaterial.grade || 'SMA',
+                    classLabel: selectedMaterial.class?.name,
+                    content: selectedMaterial.content_json
+                  })
+                }
               />
             </div>
           </div>
@@ -2480,6 +2790,16 @@ export default function CreateMaterials() {
               subject={fullscreenMaterial.subject_name || ''}
               isTeacherView={true}
               isFullscreen={true}
+              onDownloadLatihanWord={() =>
+                openBahanAjarSoalWordModal({
+                  materialId: fullscreenMaterial.id || null,
+                  subject: fullscreenMaterial.subject_name || 'Mata Pelajaran',
+                  topic: fullscreenMaterial.topic || fullscreenMaterial.title || 'Bahan Ajar',
+                  grade: fullscreenMaterial.grade || 'SMA',
+                  classLabel: fullscreenMaterial.class?.name,
+                  content: fullscreenMaterial.content_json
+                })
+              }
             />
           </div>
         </div>
@@ -2898,6 +3218,248 @@ export default function CreateMaterials() {
           </div>
         </div>
       )}
+      {/* MODAL DOWNLOAD LATIHAN SOAL FORMAT WORD (.DOCX) HASIL BAHAN AJAR */}
+      {showSoalWordModal && soalWordTarget && (() => {
+        const existingQuestions = extractExercisesFromBahanAjar(soalWordTarget.content);
+        return (
+          <div className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-teal-50/70">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-sm md:text-base">
+                      Download Latihan Soal Format Word (.docx)
+                    </h3>
+                    <p className="text-xs text-slate-600 line-clamp-1">
+                      {soalWordTarget.subject} · {soalWordTarget.topic}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSoalWordModal(false)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-white transition cursor-pointer"
+                  aria-label="Tutup modal latihan soal Word"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4">
+                {existingQuestions.length > 0 ? (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-emerald-900">
+                        Tersedia {existingQuestions.length} butir latihan soal pada hasil bahan ajar ini
+                      </p>
+                      <p className="text-[11px] text-emerald-700 mt-0.5">
+                        Klik Unduh Word Sekarang untuk mengekspor langsung soal &amp; kunci jawaban ke Microsoft Word (.docx).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowSoalWordPreview(prev => !prev)}
+                        className="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition cursor-pointer"
+                      >
+                        {showSoalWordPreview ? 'Tutup Pratinjau' : 'Lihat Soal'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDownloadExistingBahanAjarSoalWord(
+                            soalWordTarget,
+                            soalWordConfig.includeAnswerKey
+                          )
+                        }
+                        className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        Unduh Word Sekarang (.docx)
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                    Bahan ajar ini belum memiliki daftar latihan soal. Atur komposisi di bawah lalu klik{' '}
+                    <strong>Buat Soal &amp; Download Word (.docx)</strong>.
+                  </div>
+                )}
+
+                {showSoalWordPreview && existingQuestions.length > 0 && (
+                  <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2.5 text-xs">
+                    {existingQuestions.map((q: any, qIdx: number) => (
+                      <div key={q.id || qIdx} className="p-2.5 bg-white rounded-lg border border-slate-200">
+                        <p className="font-semibold text-slate-900">
+                          {qIdx + 1}. {q.question}
+                        </p>
+                        {Array.isArray(q.options) && q.options.length > 0 && (
+                          <div className="mt-1.5 grid sm:grid-cols-2 gap-1 text-[11px] text-slate-700 pl-3">
+                            {q.options.map((opt: string, oIdx: number) => (
+                              <span key={oIdx}>
+                                <strong>{String.fromCharCode(65 + oIdx)}.</strong> {opt}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <p className="mt-1.5 text-[11px] text-emerald-700 font-semibold">
+                          Kunci: {q.type === 'pg' ? q.answer : q.answerKey || '-'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={soalWordConfig.includeAnswerKey}
+                    onChange={e =>
+                      setSoalWordConfig(prev => ({ ...prev, includeAnswerKey: e.target.checked }))
+                    }
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-500"
+                  />
+                  Sertakan Lampiran Kunci Jawaban &amp; Pembahasan Guru di akhir dokumen Word
+                </label>
+
+                <div className="pt-3 border-t border-slate-200 space-y-3">
+                  <p className="text-xs font-bold text-slate-800">
+                    {existingQuestions.length > 0
+                      ? 'Opsional: Buat Paket Soal Tambahan / Baru dengan AI'
+                      : 'Pengaturan Paket Soal Baru'}
+                  </p>
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Bentuk Soal</label>
+                      <select
+                        value={soalWordConfig.type}
+                        onChange={e =>
+                          setSoalWordConfig(prev => ({
+                            ...prev,
+                            type: e.target.value as 'pg' | 'campuran' | 'essay'
+                          }))
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium bg-white focus:ring-2 focus:ring-teal-500 outline-none"
+                      >
+                        <option value="pg">Pilihan Ganda (PG)</option>
+                        <option value="campuran">Campuran (PG &amp; Esai)</option>
+                        <option value="essay">Esai / Uraian</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Jumlah Soal</label>
+                      <input
+                        type="number"
+                        min={3}
+                        max={30}
+                        value={soalWordConfig.count}
+                        onChange={e =>
+                          setSoalWordConfig(prev => ({
+                            ...prev,
+                            count: Math.max(1, Math.min(30, Number(e.target.value) || 5))
+                          }))
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-teal-500 outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Opsi PG</label>
+                      <select
+                        value={soalWordConfig.optionCount}
+                        disabled={soalWordConfig.type === 'essay'}
+                        onChange={e =>
+                          setSoalWordConfig(prev => ({
+                            ...prev,
+                            optionCount: Number(e.target.value) === 4 ? 4 : 5
+                          }))
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium bg-white focus:ring-2 focus:ring-teal-500 outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                      >
+                        <option value={5}>5 Opsi (A – E)</option>
+                        <option value={4}>4 Opsi (A – D)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Fokus Indikator / Catatan Tambahan (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={soalWordConfig.focusNote}
+                      onChange={e =>
+                        setSoalWordConfig(prev => ({ ...prev, focusNote: e.target.value }))
+                      }
+                      placeholder="Contoh: Fokus soal penerapan konsep dan analisis HOTS"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-teal-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                {soalWordError && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 flex-1 min-w-[200px]">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed font-medium">{soalWordError}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleGenerateAndDownloadBahanAjarSoalWord}
+                      disabled={generatingSoalWord}
+                      className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition cursor-pointer shrink-0"
+                    >
+                      Coba Lagi
+                    </button>
+                  </div>
+                )}
+
+                {soalWordSuccess && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="font-semibold">{soalWordSuccess}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSoalWordModal(false)}
+                  className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-white rounded-xl text-xs font-semibold transition cursor-pointer"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGenerateAndDownloadBahanAjarSoalWord}
+                  disabled={generatingSoalWord}
+                  className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-70"
+                >
+                  {generatingSoalWord ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Meracik Soal &amp; Mengunduh Word...
+                    </>
+                  ) : (
+                    <>
+                      <FileDown className="w-4 h-4" />
+                      {existingQuestions.length > 0
+                        ? 'Buat Paket Soal Baru & Unduh Word (.docx)'
+                        : 'Buat Soal & Download Word (.docx)'}
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

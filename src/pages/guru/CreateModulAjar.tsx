@@ -27,10 +27,13 @@ import {
   Bookmark,
   ClipboardList,
   CheckSquare,
-  AlertTriangle
+  AlertTriangle,
+  X,
+  FileText
 } from 'lucide-react';
-import { generateModulAjarApi, formatAiErrorMessage } from '../../lib/aiService';
+import { generateModulAjarApi, generateQuestionsApi, formatAiErrorMessage } from '../../lib/aiService';
 import { exportModulAjarToDocx } from '../../lib/modulDocxGenerator';
+import { downloadModulLatihanSoalAsWord } from '../../lib/wordQuestionHelper';
 import ModulAjarEditor, { DELAPAN_DIMENSI_LULUSAN } from './ModulAjarEditor';
 import {
   parseKepsek,
@@ -225,6 +228,25 @@ export default function CreateModulAjar() {
   const [exportingDocx, setExportingDocx] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
+  const [showLatihanModal, setShowLatihanModal] = useState(false);
+  const [latihanTargetModule, setLatihanTargetModule] = useState<{ data: any; savedId: string | null } | null>(null);
+  const [latihanConfig, setLatihanConfig] = useState<{
+    type: 'pg' | 'campuran' | 'essay';
+    count: number;
+    optionCount: 5 | 4;
+    includeAnswerKey: boolean;
+    focusNote: string;
+  }>({
+    type: 'pg',
+    count: 10,
+    optionCount: 5,
+    includeAnswerKey: true,
+    focusNote: ''
+  });
+  const [generatingLatihan, setGeneratingLatihan] = useState(false);
+  const [latihanError, setLatihanError] = useState<string | null>(null);
+  const [latihanSuccessMsg, setLatihanSuccessMsg] = useState<string | null>(null);
+  const [showLatihanPreview, setShowLatihanPreview] = useState(false);
 
   // School and User identity state
   const [schoolSettings, setSchoolSettings] = useState({
@@ -561,6 +583,174 @@ export default function CreateModulAjar() {
       alert(err.message || 'Gagal mengekspor file Word (.docx).');
     } finally {
       setExportingDocx(false);
+    }
+  };
+
+  const buildLatihanTopicFromModul = (modulData: any, focusNote?: string) => {
+    const subject = modulData?.identitas?.mataPelajaran || selectedSubjectFinal || 'Mata Pelajaran';
+    const grade = modulData?.identitas?.fase || formData.grade || 'SMA';
+    const materiTitle = extractMateriTitleFromModule({
+      cp: modulData?.capaianPembelajaran || formData.cp,
+      content_json: modulData,
+      subject_name: subject
+    });
+    const tps = Array.isArray(modulData?.tujuanPembelajaran)
+      ? modulData.tujuanPembelajaran.slice(0, 5).join('; ')
+      : '';
+    const meetingTopics = Array.isArray(modulData?.pertemuan)
+      ? modulData.pertemuan
+          .map((p: any, idx: number) => p?.topik || p?.tujuanPertemuan || `Pertemuan ${idx + 1}`)
+          .filter(Boolean)
+          .join('; ')
+      : '';
+    const cpSnippet = String(modulData?.capaianPembelajaran || formData.cp || '').slice(0, 400);
+
+    return [
+      `Mata Pelajaran: ${subject} (${grade})`,
+      `Materi Pokok: ${materiTitle}`,
+      cpSnippet ? `Capaian Pembelajaran: ${cpSnippet}` : '',
+      tps ? `Tujuan Pembelajaran: ${tps}` : '',
+      meetingTopics ? `Topik Pertemuan: ${meetingTopics}` : '',
+      focusNote?.trim() ? `Fokus Tambahan Guru: ${focusNote.trim()}` : ''
+    ]
+      .filter(Boolean)
+      .join(' | ');
+  };
+
+  const openLatihanSoalModal = (modulData: any, savedId: string | null = currentSavedId) => {
+    if (!modulData) return;
+    setLatihanTargetModule({ data: modulData, savedId });
+    setLatihanError(null);
+    setLatihanSuccessMsg(null);
+    setShowLatihanPreview(false);
+    setShowLatihanModal(true);
+  };
+
+  const handleDownloadExistingLatihanWord = async (
+    modulData: any,
+    includeAnswerKey: boolean = true
+  ) => {
+    const questions = Array.isArray(modulData?.latihanSoal) ? modulData.latihanSoal : [];
+    if (questions.length === 0) return;
+
+    const subject = modulData?.identitas?.mataPelajaran || selectedSubjectFinal || 'Mata_Pelajaran';
+    const materiTitle = extractMateriTitleFromModule({
+      cp: modulData?.capaianPembelajaran || formData.cp,
+      content_json: modulData,
+      subject_name: subject
+    });
+
+    await downloadModulLatihanSoalAsWord({
+      questions,
+      subject,
+      materiTitle,
+      grade: modulData?.identitas?.fase || formData.grade,
+      tahunPelajaran: modulData?.identitas?.tahunPelajaran || schoolSettings.tahun_pelajaran,
+      semester: modulData?.identitas?.semester || schoolSettings.semester,
+      teacherName: modulData?.identitas?.namaGuru || user?.name,
+      teacherNip: modulData?.identitas?.nipGuru || user?.username || '-',
+      schoolName: modulData?.identitas?.namaSekolah || schoolSettings.nama_sekolah,
+      npsn: modulData?.identitas?.npsn || schoolSettings.npsn,
+      schoolAddress: modulData?.identitas?.alamatSekolah || schoolSettings.alamat_sekolah,
+      headmasterName: modulData?.identitas?.namaKepsek || schoolSettings.nama_kepsek,
+      headmasterNip: modulData?.identitas?.nipKepsek || schoolSettings.nip_kepsek,
+      tujuanPembelajaran: Array.isArray(modulData?.tujuanPembelajaran)
+        ? modulData.tujuanPembelajaran
+        : [],
+      type: modulData?.latihanSoalMeta?.type,
+      includeAnswerKey
+    });
+  };
+
+  const handleGenerateAndDownloadLatihanWord = async () => {
+    const target = latihanTargetModule;
+    if (!target?.data) return;
+
+    setGeneratingLatihan(true);
+    setLatihanError(null);
+    setLatihanSuccessMsg(null);
+
+    try {
+      const topicPrompt = buildLatihanTopicFromModul(target.data, latihanConfig.focusNote);
+      const rawQuestions = await generateQuestionsApi({
+        topic: topicPrompt,
+        type: latihanConfig.type,
+        count: Math.max(1, Math.min(30, Number(latihanConfig.count) || 10)),
+        optionCount: latihanConfig.optionCount
+      });
+
+      const list = Array.isArray(rawQuestions) ? rawQuestions : [];
+      if (list.length === 0) {
+        throw new Error('AI belum mengembalikan butir soal yang valid. Silakan coba kembali.');
+      }
+
+      const normalizedQuestions = list.map((q: any, idx: number) => {
+        const inferredType =
+          q?.type === 'essay' || q?.type === 'pg'
+            ? q.type
+            : Array.isArray(q?.options) && q.options.length > 0
+            ? 'pg'
+            : latihanConfig.type === 'essay'
+            ? 'essay'
+            : 'pg';
+        const cleanOptions =
+          inferredType === 'pg' && Array.isArray(q?.options)
+            ? q.options.map((o: any) => String(o || '').replace(/^[A-Ea-e][.)]\s*/, '').trim())
+            : undefined;
+        return {
+          ...q,
+          id: q?.id || `modul-q-${Date.now()}-${idx + 1}`,
+          type: inferredType,
+          options: cleanOptions,
+          difficulty: q?.difficulty || 'sedang',
+          points: Number(q?.points) || (inferredType === 'essay' ? 20 : 10)
+        };
+      });
+
+      const updatedModulData = {
+        ...target.data,
+        latihanSoal: normalizedQuestions,
+        latihanSoalMeta: {
+          type: latihanConfig.type,
+          count: normalizedQuestions.length,
+          optionCount: latihanConfig.optionCount,
+          updatedAt: new Date().toISOString()
+        }
+      };
+
+      setLatihanTargetModule({ ...target, data: updatedModulData });
+      if (result && (target.savedId === currentSavedId || target.data === result)) {
+        setResult(updatedModulData);
+      }
+
+      if (target.savedId && user?.id) {
+        try {
+          await supabase
+            .from('modul_ajar')
+            .update({
+              content_json: sanitizeModulContentForStorage(updatedModulData),
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', target.savedId);
+
+          setSavedModules(prev =>
+            prev.map(m =>
+              m.id === target.savedId ? { ...m, content_json: updatedModulData } : m
+            )
+          );
+        } catch (saveErr) {
+          console.warn('Gagal menyimpan cache latihan soal ke modul_ajar:', saveErr);
+        }
+      }
+
+      await handleDownloadExistingLatihanWord(updatedModulData, latihanConfig.includeAnswerKey);
+      setLatihanSuccessMsg(
+        `${normalizedQuestions.length} butir latihan soal berhasil dibuat dan diunduh ke format Word (.docx).`
+      );
+    } catch (err: any) {
+      setLatihanError(formatAiErrorMessage(err));
+    } finally {
+      setGeneratingLatihan(false);
     }
   };
 
@@ -1221,6 +1411,16 @@ export default function CreateModulAjar() {
 
                   <button
                     type="button"
+                    onClick={() => openLatihanSoalModal(result, currentSavedId)}
+                    className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+                    title="Buat & Download Latihan Soal format Microsoft Word (.docx) sesuai Modul Ajar"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Latihan Soal (Word)
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleNativePrint}
                     className="px-3.5 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer"
                     title="Cetak langsung ke mesin cetak (Printer A4)"
@@ -1747,6 +1947,41 @@ export default function CreateModulAjar() {
                 </div>
               </div>
               )}
+
+              {Array.isArray(result.latihanSoal) && result.latihanSoal.length > 0 && (
+                <div className="bg-white rounded-2xl p-5 border border-teal-200 shadow-sm max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4 print:hidden">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center shrink-0">
+                      <FileText className="w-5 h-5 text-teal-700" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-gray-900 text-sm">
+                        Latihan Soal Evaluasi Modul Ajar Tersedia ({result.latihanSoal.length} Butir Soal)
+                      </h4>
+                      <p className="text-xs text-gray-600 mt-0.5">
+                        Naskah soal lengkap dengan Kop Sekolah, ruang identitas siswa, dan kunci jawaban guru siap diunduh ke Microsoft Word (.docx).
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadExistingLatihanWord(result, true)}
+                      className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      Download Soal Word (.docx)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openLatihanSoalModal(result, currentSavedId)}
+                      className="px-3.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      Pratinjau / Buat Ulang
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1967,6 +2202,14 @@ export default function CreateModulAjar() {
                                 >
                                   <FileDown className="w-3.5 h-3.5" /> Word
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openLatihanSoalModal(m.content_json, m.id)}
+                                  className="px-2 py-1 bg-teal-50 text-teal-800 hover:bg-teal-100 rounded-lg text-xs font-bold flex items-center gap-1 transition border border-teal-200"
+                                  title="Buat & Unduh Latihan Soal Format Word (.docx)"
+                                >
+                                  <FileText className="w-3.5 h-3.5" /> Soal Word
+                                </button>
                                 <Link
                                   to={`/dashboard/bahan-ajar?modulId=${m.id}`}
                                   className="px-2 py-1 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-bold flex items-center gap-1 transition border border-indigo-200"
@@ -1991,6 +2234,247 @@ export default function CreateModulAjar() {
                   </table>
                 </div>
               )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL DOWNLOAD LATIHAN SOAL FORMAT WORD (.DOCX) */}
+      {showLatihanModal && latihanTargetModule && (() => {
+        const modData = latihanTargetModule.data;
+        const existingQuestions: any[] = Array.isArray(modData?.latihanSoal) ? modData.latihanSoal : [];
+        const modSubject = modData?.identitas?.mataPelajaran || selectedSubjectFinal || 'Mata Pelajaran';
+        const modMateri = extractMateriTitleFromModule({
+          cp: modData?.capaianPembelajaran || formData.cp,
+          content_json: modData,
+          subject_name: modSubject
+        });
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between bg-teal-50/70">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-sm md:text-base">
+                      Download Latihan Soal Format Word (.docx)
+                    </h3>
+                    <p className="text-xs text-gray-600 line-clamp-1">
+                      {modSubject} • {modMateri}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLatihanModal(false)}
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-white transition cursor-pointer"
+                  aria-label="Tutup modal latihan soal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4">
+                {existingQuestions.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-emerald-900">
+                        Sudah tersedia {existingQuestions.length} butir latihan soal tersimpan pada modul ini
+                      </p>
+                      <p className="text-[11px] text-emerald-700 mt-0.5">
+                        Anda dapat langsung mengunduh file Word tanpa perlu membuat ulang, atau atur komposisi baru di bawah.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowLatihanPreview(prev => !prev)}
+                        className="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-bold transition cursor-pointer"
+                      >
+                        {showLatihanPreview ? 'Tutup Pratinjau' : 'Lihat Soal'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadExistingLatihanWord(modData, latihanConfig.includeAnswerKey)}
+                        className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        Unduh Word Sekarang
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {showLatihanPreview && existingQuestions.length > 0 && (
+                  <div className="max-h-56 overflow-y-auto border border-gray-200 rounded-xl p-3 bg-gray-50 space-y-2.5 text-xs">
+                    {existingQuestions.map((q: any, qIdx: number) => (
+                      <div key={q.id || qIdx} className="p-2.5 bg-white rounded-lg border border-gray-200">
+                        <p className="font-semibold text-gray-900">
+                          {qIdx + 1}. {q.question}
+                        </p>
+                        {Array.isArray(q.options) && q.options.length > 0 && (
+                          <div className="mt-1.5 grid sm:grid-cols-2 gap-1 text-[11px] text-gray-700 pl-3">
+                            {q.options.map((opt: string, oIdx: number) => (
+                              <span key={oIdx}>
+                                <strong>{String.fromCharCode(65 + oIdx)}.</strong>{' '}
+                                {String(opt || '').replace(/^[A-Ea-e][.)]\s*/, '')}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <p className="mt-1.5 text-[11px] text-emerald-700 font-semibold">
+                          Kunci: {q.type === 'pg' ? q.answer : q.answerKey || q.answer || '-'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Bentuk Soal
+                    </label>
+                    <select
+                      value={latihanConfig.type}
+                      onChange={e =>
+                        setLatihanConfig(prev => ({
+                          ...prev,
+                          type: e.target.value as 'pg' | 'campuran' | 'essay'
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-teal-500 outline-none bg-white"
+                    >
+                      <option value="pg">Pilihan Ganda (PG)</option>
+                      <option value="campuran">Campuran (PG & Esai)</option>
+                      <option value="essay">Esai / Uraian</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Jumlah Butir Soal
+                    </label>
+                    <input
+                      type="number"
+                      min={3}
+                      max={30}
+                      value={latihanConfig.count}
+                      onChange={e =>
+                        setLatihanConfig(prev => ({
+                          ...prev,
+                          count: Math.max(1, Math.min(30, Number(e.target.value) || 5))
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-teal-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Opsi Pilihan Ganda
+                    </label>
+                    <select
+                      value={latihanConfig.optionCount}
+                      disabled={latihanConfig.type === 'essay'}
+                      onChange={e =>
+                        setLatihanConfig(prev => ({
+                          ...prev,
+                          optionCount: Number(e.target.value) === 4 ? 4 : 5
+                        }))
+                      }
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-teal-500 outline-none bg-white disabled:bg-gray-100 disabled:text-gray-400"
+                    >
+                      <option value={5}>5 Opsi (A – E)</option>
+                      <option value={4}>4 Opsi (A – D)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Fokus Indikator / Catatan Tambahan (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={latihanConfig.focusNote}
+                    onChange={e =>
+                      setLatihanConfig(prev => ({ ...prev, focusNote: e.target.value }))
+                    }
+                    placeholder="Contoh: Fokus soal analisis HOTS studi kasus pertemuan 2"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-teal-500 outline-none"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={latihanConfig.includeAnswerKey}
+                    onChange={e =>
+                      setLatihanConfig(prev => ({ ...prev, includeAnswerKey: e.target.checked }))
+                    }
+                    className="rounded border-gray-300 text-teal-700 focus:ring-teal-500"
+                  />
+                  Sertakan Lampiran Kunci Jawaban & Pembahasan Guru di akhir dokumen Word
+                </label>
+
+                {latihanError && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 flex-1 min-w-[200px]">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed font-medium">{latihanError}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleGenerateAndDownloadLatihanWord}
+                      disabled={generatingLatihan}
+                      className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition cursor-pointer shrink-0"
+                    >
+                      Coba Lagi
+                    </button>
+                  </div>
+                )}
+
+                {latihanSuccessMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="font-semibold">{latihanSuccessMsg}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-gray-200 bg-gray-50 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLatihanModal(false)}
+                  className="px-4 py-2 border border-gray-300 text-gray-700 hover:bg-white rounded-xl text-xs font-semibold transition cursor-pointer"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGenerateAndDownloadLatihanWord}
+                  disabled={generatingLatihan}
+                  className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-70"
+                >
+                  {generatingLatihan ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Meracik Soal & Mengunduh Word...
+                    </>
+                  ) : (
+                    <>
+                      <FileDown className="w-4 h-4" />
+                      {existingQuestions.length > 0
+                        ? 'Buat Ulang & Unduh Word (.docx)'
+                        : 'Buat Soal & Download Word (.docx)'}
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         );
