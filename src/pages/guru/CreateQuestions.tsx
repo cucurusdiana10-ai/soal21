@@ -7,13 +7,14 @@ import {
   PlusCircle, Edit2, AlertCircle, Save, Check, ArrowUp, ArrowDown, 
   Copy, HelpCircle, BookOpen, Layers, Clock, AlertTriangle, Lock, Calendar,
   KeyRound, ShieldCheck, Download, Upload, Users, ListOrdered, Activity,
-  Share2, ChevronDown, ChevronUp, RefreshCw, Percent
+  Share2, ChevronDown, ChevronUp, RefreshCw, Percent, Image as ImageIcon
 } from 'lucide-react';
 import { generateQuestionsApi, formatAiErrorMessage, DifficultyBreakdown } from '../../lib/aiService';
 import { generateTaskToken, getTokenTimeRemaining } from '../../lib/examToken';
 import {
   downloadWordQuestionTemplate,
-  extractTextFromWordFile,
+  extractWordFileWithImages,
+  optimizeImageFileToDataUrl,
   parseQuestionsFromText,
   downloadPublishedTaskAsWord
 } from '../../lib/wordQuestionHelper';
@@ -65,6 +66,7 @@ export default function CreateQuestions() {
   // Import Soal Word Modal States
   const [showImportModal, setShowImportModal] = useState(false);
   const [importRawText, setImportRawText] = useState('');
+  const [importImageMap, setImportImageMap] = useState<Record<string, string>>({});
   const [importingFile, setImportingFile] = useState(false);
   const [importFileName, setImportFileName] = useState('');
   const [importMode, setImportMode] = useState<'replace' | 'append'>('replace');
@@ -672,8 +674,9 @@ export default function CreateQuestions() {
     setImportingFile(true);
     setImportFileName(file.name);
     try {
-      const extractedText = await extractTextFromWordFile(file);
-      setImportRawText(extractedText);
+      const extracted = await extractWordFileWithImages(file);
+      setImportRawText(extracted.text);
+      setImportImageMap(extracted.images || {});
     } catch (err: any) {
       alert('Gagal membaca file Word: ' + (err.message || 'Format file tidak didukung'));
     } finally {
@@ -682,11 +685,24 @@ export default function CreateQuestions() {
     }
   };
 
+  const handleImageUploadForQuestionList = async (
+    file: File | undefined,
+    onDone: (dataUrl: string) => void
+  ) => {
+    if (!file) return;
+    try {
+      const optimized = await optimizeImageFileToDataUrl(file);
+      if (optimized) onDone(optimized);
+    } catch (err: any) {
+      alert('Gagal memproses gambar: ' + (err.message || 'File gambar tidak valid'));
+    }
+  };
+
   const handleProcessWordImport = () => {
-    const parsedRaw = parseQuestionsFromText(importRawText, form.optionCount);
+    const parsedRaw = parseQuestionsFromText(importRawText, form.optionCount, importImageMap);
     if (parsedRaw.length === 0) {
       alert(
-        'Tidak ditemukan butir soal yang terdeteksi.\n\nPastikan setiap soal diawali nomor (1., 2., dst.), pilihan jawaban diawali huruf (A., B., C., dst.), dan terdapat baris "Kunci: A".'
+        'Tidak ditemukan butir soal yang terdeteksi.\n\nPastikan Anda menggunakan Template Tabel Word (1 tabel = 1 soal dengan baris TS, Kesukaran [Mudah/Sedang/Sukar], KJ, nomor soal, dan opsi A–E) atau format teks bernomor (1., A.–E., Kunci: A).'
       );
       return;
     }
@@ -728,6 +744,7 @@ export default function CreateQuestions() {
 
     setShowImportModal(false);
     setImportRawText('');
+    setImportImageMap({});
     setImportFileName('');
   };
 
@@ -1954,8 +1971,28 @@ export default function CreateQuestions() {
                     /* Inline Editing Mode */
                     <div className="space-y-4 pt-2">
                       <div className="grid sm:grid-cols-6 gap-3">
-                        <div className="sm:col-span-3">
-                          <label className="block text-xs font-bold text-gray-700 mb-1">Teks Pertanyaan</label>
+                        <div className="sm:col-span-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <label className="block text-xs font-bold text-gray-700">Teks Pertanyaan</label>
+                            <label className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-bold cursor-pointer transition">
+                              <ImageIcon className="w-3 h-3" />
+                              <span>{q.questionImage ? 'Ganti Gambar Soal' : '+ Gambar Soal'}</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={e => {
+                                  const f = e.target.files?.[0];
+                                  handleImageUploadForQuestionList(f, url => {
+                                    const updated = [...generatedQuestions];
+                                    updated[idx].questionImage = url;
+                                    setGeneratedQuestions(updated);
+                                  });
+                                  e.target.value = '';
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
                           <textarea
                             rows={3}
                             value={q.question}
@@ -1964,8 +2001,31 @@ export default function CreateQuestions() {
                               updated[idx].question = e.target.value;
                               setGeneratedQuestions(updated);
                             }}
+                            placeholder="Ketik teks pertanyaan (boleh dikosongkan jika soal berbentuk gambar)..."
                             className="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 font-medium"
                           />
+                          {q.questionImage && (
+                            <div className="relative inline-block p-2 bg-white border border-gray-200 rounded-xl">
+                              <img
+                                src={q.questionImage}
+                                alt={`Gambar Soal ${idx + 1}`}
+                                className="max-h-44 max-w-full object-contain rounded-lg"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const updated = [...generatedQuestions];
+                                  delete updated[idx].questionImage;
+                                  delete updated[idx].questionImages;
+                                  setGeneratedQuestions(updated);
+                                }}
+                                className="absolute -top-2 -right-2 w-6 h-6 bg-red-600 text-white rounded-full flex items-center justify-center shadow hover:bg-red-700"
+                                title="Hapus gambar soal"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-gray-700 mb-1">Tipe Soal</label>
@@ -2070,52 +2130,103 @@ export default function CreateQuestions() {
                           {q.options?.map((opt: string, oIdx: number) => {
                             const letter = String.fromCharCode(65 + oIdx);
                             const isCorrect = q.answer === letter;
+                            const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
 
                             return (
-                              <div key={oIdx} className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const updated = [...generatedQuestions];
-                                    updated[idx].answer = letter;
-                                    setGeneratedQuestions(updated);
-                                  }}
-                                  className={`w-8 h-8 rounded-lg font-bold text-xs flex items-center justify-center transition shrink-0 ${
-                                    isCorrect ? 'bg-green-600 text-white shadow-sm ring-2 ring-green-300' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                  }`}
-                                  title={`Jadikan ${letter} sebagai Kunci Jawaban`}
-                                >
-                                  {letter}
-                                </button>
-                                <input
-                                  type="text"
-                                  value={opt}
-                                  onChange={e => {
-                                    const updated = [...generatedQuestions];
-                                    updated[idx].options[oIdx] = e.target.value;
-                                    setGeneratedQuestions(updated);
-                                  }}
-                                  className="flex-1 p-2 bg-gray-50 border border-gray-300 rounded-lg text-sm"
-                                  placeholder={`Pilihan ${letter}`}
-                                />
-                                {isCorrect && (
-                                  <span className="text-xs font-bold text-green-700 flex items-center shrink-0">
-                                    <Check className="w-3.5 h-3.5 mr-1" /> Kunci
-                                  </span>
-                                )}
-                                {q.options.length > 2 && (
+                              <div key={oIdx} className="space-y-1.5">
+                                <div className="flex items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => {
                                       const updated = [...generatedQuestions];
-                                      updated[idx].options = updated[idx].options.filter((_: any, oi: number) => oi !== oIdx);
+                                      updated[idx].answer = letter;
                                       setGeneratedQuestions(updated);
                                     }}
-                                    className="p-1 text-gray-400 hover:text-red-500 rounded"
-                                    title="Hapus opsi ini"
+                                    className={`w-8 h-8 rounded-lg font-bold text-xs flex items-center justify-center transition shrink-0 ${
+                                      isCorrect ? 'bg-green-600 text-white shadow-sm ring-2 ring-green-300' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                    }`}
+                                    title={`Jadikan ${letter} sebagai Kunci Jawaban`}
                                   >
-                                    <X className="w-3.5 h-3.5" />
+                                    {letter}
                                   </button>
+                                  <input
+                                    type="text"
+                                    value={opt}
+                                    onChange={e => {
+                                      const updated = [...generatedQuestions];
+                                      updated[idx].options[oIdx] = e.target.value;
+                                      setGeneratedQuestions(updated);
+                                    }}
+                                    className="flex-1 p-2 bg-gray-50 border border-gray-300 rounded-lg text-sm"
+                                    placeholder={optImg ? `Teks opsional untuk gambar ${letter}` : `Pilihan ${letter}`}
+                                  />
+                                  <label
+                                    className="p-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg cursor-pointer shrink-0 transition"
+                                    title={`Upload gambar untuk pilihan ${letter}`}
+                                  >
+                                    <ImageIcon className="w-4 h-4" />
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      onChange={e => {
+                                        const f = e.target.files?.[0];
+                                        handleImageUploadForQuestionList(f, url => {
+                                          const updated = [...generatedQuestions];
+                                          const imgs = Array.isArray(updated[idx].optionImages)
+                                            ? [...updated[idx].optionImages]
+                                            : Array(updated[idx].options.length).fill('');
+                                          imgs[oIdx] = url;
+                                          updated[idx].optionImages = imgs;
+                                          setGeneratedQuestions(updated);
+                                        });
+                                        e.target.value = '';
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  {isCorrect && (
+                                    <span className="text-xs font-bold text-green-700 flex items-center shrink-0">
+                                      <Check className="w-3.5 h-3.5 mr-1" /> Kunci
+                                    </span>
+                                  )}
+                                  {q.options.length > 2 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const updated = [...generatedQuestions];
+                                        updated[idx].options = updated[idx].options.filter((_: any, oi: number) => oi !== oIdx);
+                                        if (Array.isArray(updated[idx].optionImages)) {
+                                          updated[idx].optionImages = updated[idx].optionImages.filter((_: any, oi: number) => oi !== oIdx);
+                                        }
+                                        setGeneratedQuestions(updated);
+                                      }}
+                                      className="p-1 text-gray-400 hover:text-red-500 rounded"
+                                      title="Hapus opsi ini"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                                {optImg && (
+                                  <div className="ml-10 relative inline-block p-1.5 bg-gray-50 border border-gray-200 rounded-lg">
+                                    <img src={optImg} alt={`Gambar Opsi ${letter}`} className="max-h-28 max-w-full object-contain rounded" />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const updated = [...generatedQuestions];
+                                        if (Array.isArray(updated[idx].optionImages)) {
+                                          const imgs = [...updated[idx].optionImages];
+                                          imgs[oIdx] = '';
+                                          updated[idx].optionImages = imgs;
+                                        }
+                                        setGeneratedQuestions(updated);
+                                      }}
+                                      className="absolute -top-2 -right-2 w-5 h-5 bg-red-600 text-white rounded-full flex items-center justify-center shadow hover:bg-red-700"
+                                      title={`Hapus gambar opsi ${letter}`}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             );
@@ -2159,22 +2270,48 @@ export default function CreateQuestions() {
                   ) : (
                     /* Read-Only Preview Mode */
                     <div>
-                      <p className="text-gray-900 font-medium mb-3 text-sm">{q.question}</p>
+                      {q.question && (
+                        <p className="text-gray-900 font-medium mb-3 text-sm whitespace-pre-line">{q.question}</p>
+                      )}
+                      {(Array.isArray(q.questionImages) && q.questionImages.length > 0
+                        ? q.questionImages
+                        : q.questionImage
+                        ? [q.questionImage]
+                        : []
+                      ).map((imgSrc: string, imIdx: number) => (
+                        <div key={imIdx} className="mb-3">
+                          <img
+                            src={imgSrc}
+                            alt={`Gambar Soal ${idx + 1}`}
+                            className="max-h-64 max-w-full object-contain rounded-xl border border-gray-200 bg-white p-1"
+                          />
+                        </div>
+                      ))}
 
                       {q.type === 'pg' && q.options && (
                         <div className="grid sm:grid-cols-2 gap-2.5 mb-2">
                           {q.options.map((opt: string, oIdx: number) => {
                             const letter = String.fromCharCode(65 + oIdx);
                             const isCorrect = q.answer === letter || q.answer === opt;
+                            const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
                             return (
                               <div 
                                 key={oIdx} 
-                                className={`p-2.5 rounded-xl border text-xs font-medium flex items-center justify-between ${
+                                className={`p-2.5 rounded-xl border text-xs font-medium flex items-start justify-between gap-2 ${
                                   isCorrect ? 'bg-green-100 border-green-300 text-green-950 font-bold' : 'bg-white border-gray-200 text-gray-700'
                                 }`}
                               >
-                                <span><strong className="mr-1.5">{letter}.</strong> {opt}</span>
-                                {isCorrect && <span className="text-xs text-green-700 font-extrabold">✓ (Kunci)</span>}
+                                <div className="space-y-1.5 min-w-0">
+                                  <div><strong className="mr-1.5">{letter}.</strong> {opt}</div>
+                                  {optImg && (
+                                    <img
+                                      src={optImg}
+                                      alt={`Gambar Opsi ${letter}`}
+                                      className="max-h-28 max-w-full object-contain rounded-lg border border-gray-200 bg-white p-0.5"
+                                    />
+                                  )}
+                                </div>
+                                {isCorrect && <span className="text-xs text-green-700 font-extrabold shrink-0">✓ (Kunci)</span>}
                               </div>
                             );
                           })}
@@ -2595,15 +2732,37 @@ export default function CreateQuestions() {
                     </span>
                   </div>
                   <p className="font-bold text-gray-900 mb-2">{idx + 1}. {q.question}</p>
+                  {(Array.isArray(q.questionImages) && q.questionImages.length > 0
+                    ? q.questionImages
+                    : q.questionImage
+                    ? [q.questionImage]
+                    : []
+                  ).map((imgSrc: string, imIdx: number) => (
+                    <div key={imIdx} className="mb-2">
+                      <img
+                        src={imgSrc}
+                        alt={`Gambar Soal ${idx + 1}`}
+                        className="max-h-60 max-w-full object-contain rounded-lg border border-gray-200 bg-white p-1"
+                      />
+                    </div>
+                  ))}
                   {q.type === 'pg' && q.options && (
-                    <div className="space-y-1 pl-4">
+                    <div className="space-y-1.5 pl-4">
                       {q.options.map((opt: string, oIdx: number) => {
                         const letter = String.fromCharCode(65 + oIdx);
                         const isCorrect = q.answer === letter || q.answer === opt;
+                        const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
                         return (
-                          <p key={oIdx} className={isCorrect ? 'font-bold text-green-700 bg-green-50 p-1.5 rounded' : 'text-gray-600'}>
-                            {letter}. {opt} {isCorrect ? '✓ (Kunci Jawaban)' : ''}
-                          </p>
+                          <div key={oIdx} className={isCorrect ? 'font-bold text-green-700 bg-green-50 p-1.5 rounded' : 'text-gray-600'}>
+                            <div>{letter}. {opt} {isCorrect ? '✓ (Kunci Jawaban)' : ''}</div>
+                            {optImg && (
+                              <img
+                                src={optImg}
+                                alt={`Gambar Opsi ${letter}`}
+                                className="mt-1 max-h-28 max-w-full object-contain rounded border border-gray-200 bg-white p-0.5"
+                              />
+                            )}
+                          </div>
                         );
                       })}
                     </div>
@@ -2900,8 +3059,28 @@ export default function CreateQuestions() {
                       </button>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Pertanyaan</label>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-semibold text-gray-600">Pertanyaan</label>
+                        <label className="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-bold cursor-pointer">
+                          <ImageIcon className="w-3 h-3" />
+                          <span>{q.questionImage ? 'Ganti Gambar' : '+ Gambar'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={e => {
+                              const f = e.target.files?.[0];
+                              handleImageUploadForQuestionList(f, url => {
+                                const updated = [...editingExistingTask.content];
+                                updated[qIdx].questionImage = url;
+                                setEditingExistingTask({ ...editingExistingTask, content: updated });
+                              });
+                              e.target.value = '';
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                       <textarea
                         rows={2}
                         value={q.question}
@@ -2912,6 +3091,24 @@ export default function CreateQuestions() {
                         }}
                         className="w-full p-2 bg-white border border-gray-300 rounded-lg text-sm font-medium"
                       />
+                      {q.questionImage && (
+                        <div className="relative inline-block p-1.5 bg-white border border-gray-200 rounded-lg">
+                          <img src={q.questionImage} alt={`Gambar Soal ${qIdx + 1}`} className="max-h-36 max-w-full object-contain rounded" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = [...editingExistingTask.content];
+                              delete updated[qIdx].questionImage;
+                              delete updated[qIdx].questionImages;
+                              setEditingExistingTask({ ...editingExistingTask, content: updated });
+                            }}
+                            className="absolute -top-2 -right-2 w-5 h-5 bg-red-600 text-white rounded-full flex items-center justify-center shadow"
+                            title="Hapus gambar soal"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {q.type === 'pg' && q.options && (
@@ -2948,32 +3145,80 @@ export default function CreateQuestions() {
                         {q.options.map((opt: string, oIdx: number) => {
                           const letter = String.fromCharCode(65 + oIdx);
                           const isCorrect = q.answer === letter;
+                          const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
 
                           return (
-                            <div key={oIdx} className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const updated = [...editingExistingTask.content];
-                                  updated[qIdx].answer = letter;
-                                  setEditingExistingTask({ ...editingExistingTask, content: updated });
-                                }}
-                                className={`w-7 h-7 rounded text-xs font-bold shrink-0 ${
-                                  isCorrect ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-700'
-                                }`}
-                              >
-                                {letter}
-                              </button>
-                              <input
-                                type="text"
-                                value={opt}
-                                onChange={e => {
-                                  const updated = [...editingExistingTask.content];
-                                  updated[qIdx].options[oIdx] = e.target.value;
-                                  setEditingExistingTask({ ...editingExistingTask, content: updated });
-                                }}
-                                className="flex-1 p-1.5 text-xs bg-gray-50 border border-gray-300 rounded"
-                              />
+                            <div key={oIdx} className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = [...editingExistingTask.content];
+                                    updated[qIdx].answer = letter;
+                                    setEditingExistingTask({ ...editingExistingTask, content: updated });
+                                  }}
+                                  className={`w-7 h-7 rounded text-xs font-bold shrink-0 ${
+                                    isCorrect ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-700'
+                                  }`}
+                                >
+                                  {letter}
+                                </button>
+                                <input
+                                  type="text"
+                                  value={opt}
+                                  onChange={e => {
+                                    const updated = [...editingExistingTask.content];
+                                    updated[qIdx].options[oIdx] = e.target.value;
+                                    setEditingExistingTask({ ...editingExistingTask, content: updated });
+                                  }}
+                                  className="flex-1 p-1.5 text-xs bg-gray-50 border border-gray-300 rounded"
+                                />
+                                <label
+                                  className="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded cursor-pointer shrink-0"
+                                  title={`Upload gambar opsi ${letter}`}
+                                >
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={e => {
+                                      const f = e.target.files?.[0];
+                                      handleImageUploadForQuestionList(f, url => {
+                                        const updated = [...editingExistingTask.content];
+                                        const imgs = Array.isArray(updated[qIdx].optionImages)
+                                          ? [...updated[qIdx].optionImages]
+                                          : Array(updated[qIdx].options.length).fill('');
+                                        imgs[oIdx] = url;
+                                        updated[qIdx].optionImages = imgs;
+                                        setEditingExistingTask({ ...editingExistingTask, content: updated });
+                                      });
+                                      e.target.value = '';
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
+                              {optImg && (
+                                <div className="ml-9 relative inline-block p-1 bg-gray-50 border border-gray-200 rounded">
+                                  <img src={optImg} alt={`Gambar Opsi ${letter}`} className="max-h-24 max-w-full object-contain rounded" />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = [...editingExistingTask.content];
+                                      if (Array.isArray(updated[qIdx].optionImages)) {
+                                        const imgs = [...updated[qIdx].optionImages];
+                                        imgs[oIdx] = '';
+                                        updated[qIdx].optionImages = imgs;
+                                        setEditingExistingTask({ ...editingExistingTask, content: updated });
+                                      }
+                                    }}
+                                    className="absolute -top-1.5 -right-1.5 w-4 h-4 bg-red-600 text-white rounded-full flex items-center justify-center"
+                                    title={`Hapus gambar opsi ${letter}`}
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -3362,7 +3607,7 @@ export default function CreateQuestions() {
                           </button>
                         </div>
 
-                        <div>
+                        <div className="space-y-1.5">
                           <label className="block text-[11px] font-semibold text-gray-600 mb-0.5">Pertanyaan</label>
                           <textarea
                             rows={2}
@@ -3374,6 +3619,9 @@ export default function CreateQuestions() {
                             }}
                             className="w-full p-2 bg-white border border-gray-300 rounded-lg text-xs"
                           />
+                          {q.questionImage && (
+                            <img src={q.questionImage} alt={`Gambar Soal ${qIdx + 1}`} className="max-h-32 max-w-full object-contain rounded border border-gray-200 bg-white p-1" />
+                          )}
                         </div>
 
                         {q.type === 'pg' && Array.isArray(q.options) && (
@@ -3384,32 +3632,38 @@ export default function CreateQuestions() {
                             {q.options.map((opt: string, oIdx: number) => {
                               const letter = String.fromCharCode(65 + oIdx);
                               const isCorrect = q.answer === letter;
+                              const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
                               return (
-                                <div key={oIdx} className="flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const updated = [...republishQuestions];
-                                      updated[qIdx].answer = letter;
-                                      setRepublishQuestions(updated);
-                                    }}
-                                    className={`w-6 h-6 rounded text-xs font-bold shrink-0 ${
-                                      isCorrect ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-700'
-                                    }`}
-                                    title={`Jadikan ${letter} sebagai Kunci Jawaban`}
-                                  >
-                                    {letter}
-                                  </button>
-                                  <input
-                                    type="text"
-                                    value={opt}
-                                    onChange={e => {
-                                      const updated = [...republishQuestions];
-                                      updated[qIdx].options[oIdx] = e.target.value;
-                                      setRepublishQuestions(updated);
-                                    }}
-                                    className="flex-1 p-1 text-xs bg-gray-50 border border-gray-300 rounded"
-                                  />
+                                <div key={oIdx} className="space-y-1">
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const updated = [...republishQuestions];
+                                        updated[qIdx].answer = letter;
+                                        setRepublishQuestions(updated);
+                                      }}
+                                      className={`w-6 h-6 rounded text-xs font-bold shrink-0 ${
+                                        isCorrect ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-700'
+                                      }`}
+                                      title={`Jadikan ${letter} sebagai Kunci Jawaban`}
+                                    >
+                                      {letter}
+                                    </button>
+                                    <input
+                                      type="text"
+                                      value={opt}
+                                      onChange={e => {
+                                        const updated = [...republishQuestions];
+                                        updated[qIdx].options[oIdx] = e.target.value;
+                                        setRepublishQuestions(updated);
+                                      }}
+                                      className="flex-1 p-1 text-xs bg-gray-50 border border-gray-300 rounded"
+                                    />
+                                  </div>
+                                  {optImg && (
+                                    <img src={optImg} alt={`Gambar Opsi ${letter}`} className="ml-8 max-h-20 max-w-full object-contain rounded border border-gray-200 bg-white p-0.5" />
+                                  )}
                                 </div>
                               );
                             })}
@@ -3502,10 +3756,10 @@ export default function CreateQuestions() {
                 <div className="space-y-1">
                   <h4 className="font-bold text-emerald-950 text-sm flex items-center gap-1.5">
                     <Download className="w-4 h-4 text-emerald-600" />
-                    1. Belum Punya Format? Unduh Template Word (.docx)
+                    1. Unduh Template Tabel Word (.docx) — 1 Tabel = 1 Soal
                   </h4>
                   <p className="text-xs text-emerald-800 leading-relaxed">
-                    Template otomatis menyesuaikan pilihan ganda <strong>{form.optionCount} Opsi (A–{String.fromCharCode(65 + form.optionCount - 1)})</strong> beserta contoh soal PG & Esai.
+                    Template sudah memakai format tabel per soal (baris <strong>TS</strong>, <strong>Kesukaran: Mudah / Sedang / Sukar</strong>, <strong>KJ</strong>, <strong>ABS</strong>, nomor soal, dan <strong>{form.optionCount} Opsi A–{String.fromCharCode(65 + form.optionCount - 1)}</strong>).
                   </p>
                 </div>
                 <button
@@ -3513,7 +3767,7 @@ export default function CreateQuestions() {
                   onClick={handleDownloadWordTemplate}
                   className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 shrink-0"
                 >
-                  <Download className="w-4 h-4" /> Download Template Word
+                  <Download className="w-4 h-4" /> Download Template Tabel
                 </button>
               </div>
 
@@ -3532,7 +3786,7 @@ export default function CreateQuestions() {
                       : 'Klik untuk Pilih File Soal Word (.docx / .doc)'}
                   </span>
                   <span className="text-xs text-gray-500 mt-1">
-                    Mendukung file hasil edit dari Template Word SMAN 21 Garut maupun naskah soal Word standar.
+                    Mendukung Template Tabel Soal SMAN 21 Garut (termasuk soal & pilihan berbentuk gambar) maupun teks bernomor standar.
                   </span>
                   <input
                     type="file"
@@ -3545,19 +3799,41 @@ export default function CreateQuestions() {
 
               {/* Step 3: Preview / Paste Text */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="block text-xs font-bold text-gray-800 uppercase tracking-wider">
-                    3. Pratinjau Isi Teks Soal / Salin-Tempel Langsung dari Word
+                    3. Pratinjau Isi Soal / Tempel Tabel Langsung dari Word
                   </label>
-                  <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-200">
-                    Terdeteksi: {parseQuestionsFromText(importRawText, form.optionCount).length} Butir Soal
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {Object.keys(importImageMap).length > 0 && (
+                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                        <ImageIcon className="w-3 h-3" /> {Object.keys(importImageMap).length} Gambar Terbaca
+                      </span>
+                    )}
+                    <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-200">
+                      Terdeteksi: {parseQuestionsFromText(importRawText, form.optionCount, importImageMap).length} Butir Soal
+                    </span>
+                  </div>
                 </div>
+                {Object.keys(importImageMap).length > 0 && (
+                  <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
+                    <p className="text-[11px] font-semibold text-emerald-900 mb-2">
+                      Gambar dari Word terdeteksi otomatis (ditandai token <code className="bg-white px-1 rounded border border-emerald-200">[[GAMBAR:...]]</code> di pratinjau):
+                    </p>
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {Object.entries(importImageMap).map(([tokenId, src]) => (
+                        <div key={tokenId} className="shrink-0 bg-white border border-emerald-200 rounded-lg p-1 text-center">
+                          <img src={src} alt={tokenId} className="h-12 w-16 object-contain rounded" />
+                          <span className="block text-[9px] font-mono text-gray-500 mt-0.5">{tokenId}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <textarea
                   rows={8}
                   value={importRawText}
                   onChange={e => setImportRawText(e.target.value)}
-                  placeholder={`Contoh Format Penulisan:\n1. Ibu kota provinsi Jawa Barat adalah...\nA. Bandung\nB. Garut\nC. Bogor\nD. Bekasi\nE. Cirebon\nKunci: A\nPembahasan: Bandung adalah ibu kota Jawa Barat.\n\n2. [ESAI] Jelaskan 3 faktor utama perubahan sosial!\nKunci: Faktor internal, eksternal, dan perkembangan ilmu pengetahuan.`}
+                  placeholder={`Contoh Format Tabel (bisa copy-paste langsung dari tabel Word):\nTS | PG\nKesukaran | Mudah\nKJ | B\nABS | \n1. | Apa kepanjangan dari SDLC dalam konteks Informatika?\nA | System Development Life Cycle\nB | Software Development Life Cycle\nC | Software Data Life Cycle\nD | System Design Life Cycle\nE | Standard Development Life Cycle\n\nTS | ESAI\nKesukaran | Sukar\nKJ | Siswa menjelaskan definisi serta minimal 2 contoh nyata.\nABS | \n2. | Jelaskan konsep utama materi yang dipelajari!`}
                   className="w-full p-3 bg-gray-50 border border-gray-300 rounded-xl text-xs font-mono leading-relaxed focus:bg-white focus:ring-2 focus:ring-indigo-500"
                 />
               </div>

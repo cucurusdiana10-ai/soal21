@@ -929,13 +929,22 @@ function SiswaTugas() {
         }
       }
       if (!Array.isArray(rawOpts)) rawOpts = [];
+      const qImgs: string[] = Array.isArray(q?.questionImages)
+        ? q.questionImages
+        : q?.questionImage
+        ? [q.questionImage]
+        : [];
+      const optImgs: string[] = Array.isArray(q?.optionImages) ? q.optionImages : [];
       return {
         idx: i,
         type: q?.type === 'essay' ? 'essay' : 'pg',
         difficulty: q?.difficulty || 'sedang',
         points: Number(q?.points) > 0 ? Number(q.points) : 1,
-        question: q?.question || `Soal #${i + 1}`,
+        question: q?.question || (qImgs.length > 0 ? '' : `Soal #${i + 1}`),
+        questionImage: q?.questionImage || qImgs[0] || '',
+        questionImages: qImgs,
         options: rawOpts,
+        optionImages: optImgs,
         answer: q?.answer || '',
         answerKey: q?.answerKey || q?.answer || '',
         explanation: q?.explanation || ''
@@ -1861,10 +1870,25 @@ function SiswaTugas() {
                           )}
                         </div>
 
-                        {/* Question Text */}
-                        <p className="font-bold text-gray-900 text-base sm:text-lg leading-relaxed whitespace-pre-line">
-                          {q.question}
-                        </p>
+                        {/* Question Text & Images */}
+                        {q.question && (
+                          <p className="font-bold text-gray-900 text-base sm:text-lg leading-relaxed whitespace-pre-line">
+                            {q.question}
+                          </p>
+                        )}
+                        {Array.isArray(q.questionImages) && q.questionImages.length > 0 && (
+                          <div className="space-y-2.5">
+                            {q.questionImages.map((imgSrc: string, imIdx: number) => (
+                              <img
+                                key={imIdx}
+                                src={imgSrc}
+                                alt={`Gambar Soal ${idx + 1}`}
+                                draggable={false}
+                                className="max-h-72 max-w-full object-contain rounded-xl border border-gray-200 bg-white p-1.5 select-none"
+                              />
+                            ))}
+                          </div>
+                        )}
 
                         {/* Options for Pilihan Ganda */}
                         {q.type === 'pg' && Array.isArray(q.options) && q.options.length > 0 && (
@@ -1872,11 +1896,12 @@ function SiswaTugas() {
                             {q.options.map((opt: string, oIdx: number) => {
                               const letter = String.fromCharCode(65 + oIdx);
                               const isSelected = answers[idx] === letter || answers[idx] === opt;
+                              const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
                               return (
                                 <label
                                   key={oIdx}
                                   onClick={() => handleAnswerChange(idx, letter)}
-                                  className={`flex items-start sm:items-center p-3.5 rounded-xl border-2 cursor-pointer text-sm sm:text-base transition ${
+                                  className={`flex items-start p-3.5 rounded-xl border-2 cursor-pointer text-sm sm:text-base transition ${
                                     isSelected
                                       ? 'bg-blue-50 border-blue-600 font-bold text-blue-950 shadow-xs'
                                       : 'bg-white border-gray-200 text-gray-800 hover:bg-gray-50 hover:border-gray-300'
@@ -1887,10 +1912,20 @@ function SiswaTugas() {
                                     name={`focus_q_${idx}`}
                                     checked={isSelected}
                                     onChange={() => handleAnswerChange(idx, letter)}
-                                    className="mr-3 mt-1 sm:mt-0 text-blue-600 focus:ring-blue-500 w-4 h-4 shrink-0"
+                                    className="mr-3 mt-1 text-blue-600 focus:ring-blue-500 w-4 h-4 shrink-0"
                                   />
                                   <span className="font-black mr-2 text-indigo-700 shrink-0">{letter}.</span>
-                                  <span className="leading-snug">{opt}</span>
+                                  <div className="space-y-2 min-w-0 flex-1">
+                                    {opt && <span className="leading-snug block">{opt}</span>}
+                                    {optImg && (
+                                      <img
+                                        src={optImg}
+                                        alt={`Gambar Pilihan ${letter}`}
+                                        draggable={false}
+                                        className="max-h-36 max-w-full object-contain rounded-lg border border-gray-200 bg-white p-1 select-none"
+                                      />
+                                    )}
+                                  </div>
                                 </label>
                               );
                             })}
@@ -1993,18 +2028,34 @@ function SiswaTugas() {
                               </span>
                             )}
                           </div>
-                          <p className="font-bold text-gray-900 text-base">{q.question}</p>
+                          {q.question && (
+                            <p className="font-bold text-gray-900 text-base whitespace-pre-line">{q.question}</p>
+                          )}
+                          {Array.isArray(q.questionImages) && q.questionImages.length > 0 && (
+                            <div className="space-y-2 pt-2">
+                              {q.questionImages.map((imgSrc: string, imIdx: number) => (
+                                <img
+                                  key={imIdx}
+                                  src={imgSrc}
+                                  alt={`Gambar Soal ${idx + 1}`}
+                                  draggable={false}
+                                  className="max-h-72 max-w-full object-contain rounded-xl border border-gray-200 bg-white p-1.5 select-none"
+                                />
+                              ))}
+                            </div>
+                          )}
 
                           {q.type === 'pg' && Array.isArray(q.options) && (
                             <div className="space-y-2 pt-2">
                               {q.options.map((opt: string, oIdx: number) => {
                                 const letter = String.fromCharCode(65 + oIdx);
                                 const isSelected = answers[idx] === letter || answers[idx] === opt;
+                                const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
                                 return (
                                   <label
                                     key={oIdx}
                                     onClick={() => handleAnswerChange(idx, letter)}
-                                    className={`flex items-center p-3 rounded-xl border cursor-pointer text-sm transition ${
+                                    className={`flex items-start p-3 rounded-xl border cursor-pointer text-sm transition ${
                                       isSelected
                                         ? 'bg-blue-50 border-blue-500 font-bold text-blue-900'
                                         : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'
@@ -2015,9 +2066,20 @@ function SiswaTugas() {
                                       name={`all_q_${idx}`}
                                       checked={isSelected}
                                       onChange={() => handleAnswerChange(idx, letter)}
-                                      className="mr-3 text-blue-600"
+                                      className="mr-3 mt-1 text-blue-600 shrink-0"
                                     />
-                                    <span className="font-bold mr-2">{letter}.</span> {opt}
+                                    <span className="font-bold mr-2 shrink-0">{letter}.</span>
+                                    <div className="space-y-1.5 min-w-0 flex-1">
+                                      {opt && <span className="block">{opt}</span>}
+                                      {optImg && (
+                                        <img
+                                          src={optImg}
+                                          alt={`Gambar Pilihan ${letter}`}
+                                          draggable={false}
+                                          className="max-h-32 max-w-full object-contain rounded-lg border border-gray-200 bg-white p-1 select-none"
+                                        />
+                                      )}
+                                    </div>
                                   </label>
                                 );
                               })}

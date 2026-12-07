@@ -1382,8 +1382,8 @@ export default function GradeReports() {
                     >
                       {/* Question Top Header */}
                       <div className="flex items-start justify-between gap-3 mb-2">
-                        <div className="flex items-center gap-2">
-                          <span className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs ${
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
                             isPg
                               ? isCorrect
                                 ? 'bg-emerald-600 text-white'
@@ -1392,9 +1392,26 @@ export default function GradeReports() {
                           }`}>
                             {idx + 1}
                           </span>
-                          <span className="font-bold text-gray-900 text-sm">
-                            {q.question}
-                          </span>
+                          <div className="space-y-2 min-w-0">
+                            {q.question && (
+                              <span className="font-bold text-gray-900 text-sm block whitespace-pre-line">
+                                {q.question}
+                              </span>
+                            )}
+                            {(Array.isArray(q.questionImages) && q.questionImages.length > 0
+                              ? q.questionImages
+                              : q.questionImage
+                              ? [q.questionImage]
+                              : []
+                            ).map((imgSrc: string, imIdx: number) => (
+                              <img
+                                key={imIdx}
+                                src={imgSrc}
+                                alt={`Gambar Soal ${idx + 1}`}
+                                className="max-h-52 max-w-full object-contain rounded-lg border border-gray-200 bg-white p-1"
+                              />
+                            ))}
+                          </div>
                         </div>
 
                         {/* Status Badge */}
@@ -1425,11 +1442,12 @@ export default function GradeReports() {
                               const letter = String.fromCharCode(65 + oIdx);
                               const isStudentPick = studentAns === letter || studentAns === opt;
                               const isKey = q.answer === letter || q.answer === opt;
+                              const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
 
                               return (
                                 <div
                                   key={oIdx}
-                                  className={`p-2.5 rounded-xl text-xs flex items-center justify-between border ${
+                                  className={`p-2.5 rounded-xl text-xs flex items-start justify-between gap-2 border ${
                                     isStudentPick && isKey
                                       ? 'bg-emerald-100 text-emerald-950 border-emerald-400 font-bold'
                                       : isStudentPick && !isKey
@@ -1439,10 +1457,19 @@ export default function GradeReports() {
                                       : 'bg-white text-gray-700 border-gray-200'
                                   }`}
                                 >
-                                  <span>
-                                    <strong>{letter}.</strong> {opt}
-                                  </span>
-                                  <div className="flex items-center gap-1">
+                                  <div className="space-y-1 min-w-0">
+                                    <div>
+                                      <strong>{letter}.</strong> {opt}
+                                    </div>
+                                    {optImg && (
+                                      <img
+                                        src={optImg}
+                                        alt={`Gambar Opsi ${letter}`}
+                                        className="max-h-24 max-w-full object-contain rounded border border-gray-200 bg-white p-0.5"
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
                                     {isStudentPick && (
                                       <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${
                                         isKey ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'
@@ -1622,13 +1649,28 @@ export default function GradeReports() {
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-2">
-                          <span className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs ${
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
                             isPg ? 'bg-gray-700 text-white' : 'bg-purple-700 text-white'
                           }`}>
                             {idx + 1}
                           </span>
-                          <p className="font-bold text-gray-900">{q.question}</p>
+                          <div className="space-y-2 min-w-0">
+                            {q.question && <p className="font-bold text-gray-900 whitespace-pre-line">{q.question}</p>}
+                            {(Array.isArray(q.questionImages) && q.questionImages.length > 0
+                              ? q.questionImages
+                              : q.questionImage
+                              ? [q.questionImage]
+                              : []
+                            ).map((imgSrc: string, imIdx: number) => (
+                              <img
+                                key={imIdx}
+                                src={imgSrc}
+                                alt={`Gambar Soal ${idx + 1}`}
+                                className="max-h-48 max-w-full object-contain rounded-lg border border-gray-200 bg-white p-1"
+                              />
+                            ))}
+                          </div>
                         </div>
                         <span className="text-[11px] font-semibold px-2 py-0.5 bg-white border border-gray-200 rounded text-gray-600 shrink-0">
                           {isPg ? 'Pilihan Ganda' : 'Soal Esai'}
@@ -1645,6 +1687,7 @@ export default function GradeReports() {
                                 const letter = String.fromCharCode(65 + oIdx);
                                 const isSelected = studentAns === letter || studentAns === opt;
                                 const isKey = q.answer === letter || q.answer === opt;
+                                const optImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : '';
                                 return (
                                   <button
                                     key={oIdx}
@@ -1661,15 +1704,24 @@ export default function GradeReports() {
                                       setTotalEssayPoints(essayPoints);
                                       setGradingScore(totalScore);
                                     }}
-                                    className={`p-2.5 rounded-xl border text-left text-xs transition flex items-center justify-between ${
+                                    className={`p-2.5 rounded-xl border text-left text-xs transition flex items-start justify-between gap-2 ${
                                       isSelected
                                         ? 'bg-blue-600 text-white border-blue-600 font-bold shadow-2xs'
                                         : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'
                                     }`}
                                   >
-                                    <span><strong>{letter}.</strong> {opt}</span>
+                                    <div className="space-y-1 min-w-0">
+                                      <div><strong>{letter}.</strong> {opt}</div>
+                                      {optImg && (
+                                        <img
+                                          src={optImg}
+                                          alt={`Gambar Opsi ${letter}`}
+                                          className="max-h-20 max-w-full object-contain rounded border border-gray-200 bg-white p-0.5"
+                                        />
+                                      )}
+                                    </div>
                                     {isKey && (
-                                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
                                         isSelected ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
                                       }`}>
                                         Kunci
